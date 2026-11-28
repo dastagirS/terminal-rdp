@@ -1,0 +1,18 @@
+# Build output
+build/
+terminal-rdp
+tests/crypto_vectors
+tests/decode_roundtrip
+tests/terminal_input_keys
+
+# Compiled objects and dependency files
+*.o
+*.d
+
+# macOS noise
+.DS_Store
+
+# Never commit imported credentials: moonlight_import writes the Moonlight
+# identity here, and the certificates Sunshine issues for each host.
+identity.*
+certs/
