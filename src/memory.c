@@ -1,9 +1,13 @@
 #include "memory.h"
 
-#include <mach/mach.h>
 #include <stdatomic.h>
+#include <stdio.h>
 
 static atomic_size_t g_peak_bytes;
+
+#if defined(__APPLE__)
+
+#include <mach/mach.h>
 
 size_t memory_footprint_bytes(void)
 {
@@ -14,6 +18,28 @@ size_t memory_footprint_bytes(void)
   }
   return (size_t)info.phys_footprint;
 }
+
+#else
+
+// Linux reports resident pages rather than a footprint. The second field of
+// /proc/self/statm is the resident page count.
+size_t memory_footprint_bytes(void)
+{
+  FILE *file = fopen("/proc/self/statm", "r");
+  if (file == NULL) {
+    return 0;
+  }
+  unsigned long total_pages = 0;
+  unsigned long resident_pages = 0;
+  int scanned = fscanf(file, "%lu %lu", &total_pages, &resident_pages);
+  fclose(file);
+  if (scanned != 2) {
+    return 0;
+  }
+  return (size_t)resident_pages * 4096u;
+}
+
+#endif
 
 size_t memory_footprint_peak_bytes(void) { return atomic_load(&g_peak_bytes); }
 

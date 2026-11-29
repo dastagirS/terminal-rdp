@@ -1,14 +1,43 @@
+#include <signal.h>
 #include <stdbool.h>
+#include <sys/select.h>
+#include <sys/time.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
+#include "http_server.h"
 #include "log.h"
+#include "server_core.h"
+#include "server_identity.h"
+#include "transport.h"
+
+// Serving runs on any platform. The client half needs VideoToolbox, vImage and
+// CommonCrypto, so it is compiled out of the Linux build.
+#ifndef TERMINAL_RDP_SERVE_ONLY
 #include "moonlight_import.h"
 #include "presenter.h"
 #include "stream.h"
 #include "sunshine.h"
+#endif
+
+// Ports Sunshine uses, so clients need no configuration.
+#ifndef TERMINAL_RDP_SERVE_ONLY
+static const unsigned short kServeHttpPort = 47989;
+static const unsigned short kServeHttpsPort = 47984;
+static const unsigned short kServeRtspPort = 48010;
+static const int kServeDesktopAppId = 881448767;
+
+static volatile sig_atomic_t g_serve_interrupted;
+static bool g_serve_plain_http;
+
+static void handle_serve_signal(int signal_number)
+{
+  (void)signal_number;
+  g_serve_interrupted = 1;
+}
 
 static const int kDefaultWidth = 1280;
 static const int kDefaultHeight = 720;
@@ -22,6 +51,18 @@ typedef struct {
 
 static void usage(FILE *out)
 {
+#ifdef TERMINAL_RDP_SERVE_ONLY
+  fprintf(out,
+          "terminal-rdp - Moonlight/Sunshine host built without the terminal client\n"
+          "\n"
+          "Usage:\n"
+          "  terminal-rdp serve [--plain-http]                  serve this desktop\n"
+          "\n"
+          "  --log-level L error, warn, info (default) or debug\n"
+          "  --log-file P  log destination\n"
+          "  --log-echo    mirror info/debug to stderr as well as the file\n");
+  return;
+#endif
   fprintf(out,
           "terminal-rdp - a Moonlight/Sunshine client that draws into the terminal\n"
           "\n"
@@ -34,6 +75,7 @@ static void usage(FILE *out)
           "  terminal-rdp cancel <host>                         stop the host's session\n"
           "  terminal-rdp stream <host> <app> [options]         connect and drain video\n"
           "  terminal-rdp paint-test [--seconds N] [--fps N]    check kitty graphics, no host needed\n"
+          "  terminal-rdp serve [--plain-http]                  host side: serve this desktop\n"
           "  terminal-rdp pair <host> <pin>                     not implemented yet\n"
           "\n"
           "Launch options:\n"
@@ -120,9 +162,44 @@ static int load_client(client_t *client)
   return 0;
 }
 
+// An address typed on the command line needs no Moonlight entry. Tailscale hands
+// out 100.x addresses that Moonlight has never seen, so a literal is adopted as a
+// host with the default port rather than refused.
+static bool looks_like_address(const char *needle)
+{
+  if (needle == NULL || needle[0] == '\0') {
+    return false;
+  }
+  bool has_dot = false;
+  for (const char *cursor = needle; *cursor != '\0'; cursor++) {
+    if (*cursor == '.') {
+      has_dot = true;
+      continue;
+    }
+    if (*cursor == ':' || (*cursor >= '0' && *cursor <= '9')) {
+      continue;
+    }
+    if ((*cursor >= 'a' && *cursor <= 'z') || (*cursor >= 'A' && *cursor <= 'Z') ||
+        *cursor == '-' || *cursor == '_') {
+      continue;
+    }
+    return false;
+  }
+  return has_dot;
+}
+
 static const host_entry_t *resolve_host(const client_t *client, const char *needle)
 {
   const host_entry_t *host = hosts_find(client->hosts, client->host_count, needle);
+  if (host == NULL && looks_like_address(needle)) {
+    static host_entry_t literal;
+    memset(&literal, 0, sizeof(literal));
+    snprintf(literal.name, sizeof(literal.name), "%s", needle);
+    snprintf(literal.address, sizeof(literal.address), "%s", needle);
+    literal.http_port = 47989;
+    log_info("no Moonlight entry for %s; using it as an address", needle);
+    return &literal;
+  }
   if (host == NULL) {
     log_error("no host matches \"%s\". Known hosts:", needle);
     for (int index = 0; index < client->host_count; index++) {
@@ -407,6 +484,108 @@ static bool parse_stream_options(int argc, char **argv, int first, stream_option
   return true;
 }
 
+#endif
+
+// Serves the Moonlight control endpoints until interrupted. Video does not flow
+// yet: the session lifecycle is answered here so a client can complete /launch and
+// be told where to dial.
+static int command_serve(char *error, size_t error_size)
+{
+  server_identity_t identity;
+  if (!server_identity_ensure(&identity, error, error_size)) {
+    return fail(error);
+  }
+
+  server_config_t config;
+  memset(&config, 0, sizeof(config));
+  gethostname(config.hostname, sizeof(config.hostname) - 1);
+  snprintf(config.version, sizeof(config.version), "terminal-rdp 0.1");
+  snprintf(config.address, sizeof(config.address), "127.0.0.1");
+  config.http_port = kServeHttpPort;
+  config.https_port = kServeHttpsPort;
+  config.rtsp_port = kServeRtspPort;
+  config.codec_mode_support = 3;  // H.264 | HEVC
+
+  server_t server;
+  server_init(&server, &config);
+  if (!server_add_app(&server, kServeDesktopAppId, "Desktop")) {
+    return fail("cannot register the desktop app");
+  }
+
+  // Two listeners, like Sunshine: plain HTTP for /serverinfo, which is how a
+  // client discovers the HTTPS port, and the encrypted port for everything else.
+  transport_config_t plain_config;
+  memset(&plain_config, 0, sizeof(plain_config));
+  plain_config.port = config.http_port;
+  plain_config.plain = true;
+  transport_t *plain = transport_create(&plain_config, error, error_size);
+  if (plain == NULL) {
+    return fail(error);
+  }
+
+  transport_config_t secure_config;
+  memset(&secure_config, 0, sizeof(secure_config));
+  secure_config.port = config.https_port;
+  secure_config.plain = g_serve_plain_http;
+  secure_config.certificate_path = identity.certificate_path;
+  secure_config.key_path = identity.key_path;
+  transport_t *secure = transport_create(&secure_config, error, error_size);
+  if (secure == NULL) {
+    transport_destroy(plain);
+    return fail(error);
+  }
+  if (!secure_config.plain) {
+    log_info("serving on https port %u; identity %s", config.https_port,
+             identity.certificate_path);
+  }
+
+  struct {
+    transport_t *transport;
+    int fd;
+  } listeners[2] = {{plain, transport_native_fd(plain)}, {secure, transport_native_fd(secure)}};
+
+  while (!g_serve_interrupted) {
+    fd_set readable;
+    FD_ZERO(&readable);
+    int highest = -1;
+    for (size_t index = 0; index < 2; index++) {
+      FD_SET(listeners[index].fd, &readable);
+      if (listeners[index].fd > highest) {
+        highest = listeners[index].fd;
+      }
+    }
+    struct timeval timeout = {1, 0};
+    int ready = select(highest + 1, &readable, NULL, NULL, &timeout);
+    if (ready <= 0) {
+      continue;
+    }
+
+    for (size_t index = 0; index < 2; index++) {
+      if (!FD_ISSET(listeners[index].fd, &readable)) {
+        continue;
+      }
+      byte_stream_t stream;
+      void *connection = NULL;
+      if (transport_accept_ready(listeners[index].transport, &stream, &connection, error,
+                                 error_size) != TRANSPORT_ACCEPTED) {
+        // A dropped peer or a failed handshake is routine; keep serving.
+        log_warn("accept: %s", error);
+        continue;
+      }
+      if (http_server_handle_one(&server, &stream, error, error_size) == HTTP_SERVER_ERROR) {
+        log_warn("request failed: %s", error);
+      }
+      transport_connection_close(listeners[index].transport, connection);
+    }
+  }
+
+  transport_destroy(secure);
+  transport_destroy(plain);
+  log_info("serve stopped after %llu launches, %llu cancels, %llu rejected",
+           server.launches, server.cancels, server.rejected);
+  return 0;
+}
+
 static int command_stream(client_t *client, const char *needle, const char *app_needle, int argc,
                           char **argv, int first)
 {
@@ -485,14 +664,17 @@ int main(int argc, char **argv)
   }
   log_info("terminal-rdp %s", command);
 
+#ifndef TERMINAL_RDP_SERVE_ONLY
   client_t client;
   memset(&client, 0, sizeof(client));
   if (load_client(&client) != 0) {
     log_close();
     return 1;
   }
+#endif
 
   int status = 2;
+#ifndef TERMINAL_RDP_SERVE_ONLY
   if (strcmp(command, "hosts") == 0) {
     status = command_hosts(&client);
   } else if (strcmp(command, "info") == 0 && argc >= 3) {
@@ -551,6 +733,23 @@ int main(int argc, char **argv)
                                 sizeof(error)) == 0
                  ? 0
                  : fail(error);
+  } else
+#endif
+  if (strcmp(command, "serve") == 0) {
+    for (int index = 2; index < argc; index++) {
+      if (strcmp(argv[index], "--plain-http") == 0) {
+        g_serve_plain_http = true;
+      }
+    }
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = handle_serve_signal;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGINT, &action, NULL);
+    sigaction(SIGTERM, &action, NULL);
+    char serve_error[MAX_TEXT * 2];
+    serve_error[0] = '\0';
+    status = command_serve(serve_error, sizeof(serve_error));
   } else if (strcmp(command, "pair") == 0) {
     log_error("pair is not implemented yet (Docket 85).");
   } else {

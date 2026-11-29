@@ -4,6 +4,8 @@ terminal-rdp
 tests/crypto_vectors
 tests/decode_roundtrip
 tests/terminal_input_keys
+tests/server_core
+tests/http_server
 
 # Compiled objects and dependency files
 *.o

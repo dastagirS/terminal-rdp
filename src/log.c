@@ -54,8 +54,18 @@ bool log_open(const char *path, log_level_t level, char *error, size_t error_siz
       snprintf(error, error_size, "out of memory allocating the log path");
       return false;
     }
+#if defined(__APPLE__)
     snprintf(allocated, size, "%s/Library/Logs/terminal-rdp/session.log",
              home != NULL ? home : ".");
+#else
+    const char *state = getenv("XDG_STATE_HOME");
+    if (state != NULL && state[0] != '\0') {
+      snprintf(allocated, size, "%s/terminal-rdp/session.log", state);
+    } else {
+      snprintf(allocated, size, "%s/.local/state/terminal-rdp/session.log",
+               home != NULL ? home : ".");
+    }
+#endif
     target = allocated;
   }
 
