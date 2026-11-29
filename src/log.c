@@ -21,6 +21,36 @@ static log_level_t g_level = LOG_LEVEL_INFO;
 static bool g_echo = true;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
+// mkdir only creates one level, and the default log path is several levels deep on
+// a fresh machine, so each component is created in turn.
+static bool make_directories(const char *path, char *error, size_t error_size)
+{
+  char partial[4096];
+  size_t length = strlen(path);
+  if (length == 0 || length >= sizeof(partial)) {
+    snprintf(error, error_size, "log directory path is too long");
+    return false;
+  }
+  memcpy(partial, path, length + 1);
+
+  for (size_t index = 1; index < length; index++) {
+    if (partial[index] != '/') {
+      continue;
+    }
+    partial[index] = '\0';
+    if (mkdir(partial, 0700) != 0 && errno != EEXIST) {
+      snprintf(error, error_size, "cannot create log directory %s: %s", partial, strerror(errno));
+      return false;
+    }
+    partial[index] = '/';
+  }
+  if (mkdir(partial, 0700) != 0 && errno != EEXIST) {
+    snprintf(error, error_size, "cannot create log directory %s: %s", partial, strerror(errno));
+    return false;
+  }
+  return true;
+}
+
 static void rotate_if_large(const char *path)
 {
   struct stat info;
@@ -74,9 +104,7 @@ bool log_open(const char *path, log_level_t level, char *error, size_t error_siz
   char *slash = strrchr(directory, '/');
   if (slash != NULL) {
     *slash = '\0';
-    if (mkdir(directory, 0700) != 0 && errno != EEXIST) {
-      snprintf(error, error_size, "cannot create log directory %s: %s", directory,
-               strerror(errno));
+    if (!make_directories(directory, error, error_size)) {
       free(allocated);
       return false;
     }
