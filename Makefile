@@ -102,10 +102,10 @@ tests/terminal_input_keys: tests/terminal_input_keys.c src/terminal_input.c src/
 # The server tests parse their own replies with the client's helpers, so http.c
 # (and libcurl) is linked in on purpose.
 tests/server_core: tests/server_core.c tests/fixtures.h src/server_core.c src/http.c src/log.c
-	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $^ $(TEST_LIBS)
+	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^) $(TEST_LIBS)
 
 tests/http_server: tests/http_server.c tests/fixtures.h src/http_server.c src/server_core.c src/log.c
-	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $^
+	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^)
 
 clean:
 	rm -rf build terminal-rdp tests/crypto_vectors tests/decode_roundtrip tests/terminal_input_keys \
