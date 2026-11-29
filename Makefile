@@ -101,10 +101,10 @@ tests/terminal_input_keys: tests/terminal_input_keys.c src/terminal_input.c src/
 
 # The server tests parse their own replies with the client's helpers, so http.c
 # (and libcurl) is linked in on purpose.
-tests/server_core: tests/server_core.c src/server_core.c src/http.c src/log.c
+tests/server_core: tests/server_core.c tests/fixtures.h src/server_core.c src/http.c src/log.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $^ $(TEST_LIBS)
 
-tests/http_server: tests/http_server.c src/http_server.c src/server_core.c src/log.c
+tests/http_server: tests/http_server.c tests/fixtures.h src/http_server.c src/server_core.c src/log.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $^
 
 clean:

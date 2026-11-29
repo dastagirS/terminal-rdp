@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fixtures.h"
 #include "http_server.h"
 #include "server_core.h"
 
@@ -69,25 +70,27 @@ static void make_server(server_t *server)
 {
   server_config_t config;
   memset(&config, 0, sizeof(config));
-  snprintf(config.hostname, sizeof(config.hostname), "serve-test");
-  snprintf(config.version, sizeof(config.version), "0.1");
-  snprintf(config.address, sizeof(config.address), "127.0.0.1");
-  config.http_port = 47989;
-  config.https_port = 47984;
-  config.rtsp_port = 48010;
-  config.width = 1280;
-  config.height = 720;
-  config.fps = 60;
-  config.codec_mode_support = 3;
+  snprintf(config.hostname, sizeof(config.hostname), "%s", kFixtureHostname);
+  snprintf(config.version, sizeof(config.version), "%s", kFixtureVersion);
+  snprintf(config.address, sizeof(config.address), "%s", kFixtureAddress);
+  config.http_port = kFixtureHttpPort;
+  config.https_port = kFixtureHttpsPort;
+  config.rtsp_port = kFixtureRtspPort;
+  config.width = kFixtureWidth;
+  config.height = kFixtureHeight;
+  config.fps = kFixtureFps;
+  config.codec_mode_support = kFixtureCodecModeSupport;
   server_init(server, &config);
-  server_add_app(server, 881448767, "Desktop");
+  server_add_app(server, kFixtureAppId, kFixtureAppTitle);
 }
 
 static void test_basic_get(server_t *server)
 {
   memory_stream_t memory;
   memset(&memory, 0, sizeof(memory));
-  const char *request = "GET /serverinfo HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+  char request[128];
+  snprintf(request, sizeof(request), "GET /serverinfo HTTP/1.1\r\nHost: %s\r\n\r\n",
+           kFixtureAddress);
   memory.incoming = request;
   memory.incoming_length = strlen(request);
 
@@ -99,7 +102,9 @@ static void test_basic_get(server_t *server)
   check(strncmp(memory.outgoing, "HTTP/1.1 200 OK\r\n", 17) == 0, "status line is 200 OK");
   check(strstr(memory.outgoing, "Content-Type: text/xml") != NULL, "content type is xml");
   check(strstr(memory.outgoing, "Connection: close") != NULL, "connection header says close");
-  check(strstr(memory.outgoing, "<HttpsPort>47984</HttpsPort>") != NULL, "body holds the HTTPS port");
+  char expected[64];
+  snprintf(expected, sizeof(expected), "<HttpsPort>%d</HttpsPort>", kFixtureHttpsPort);
+  check(strstr(memory.outgoing, expected) != NULL, "body holds the HTTPS port");
 }
 
 static void test_keep_alive(server_t *server)
@@ -116,16 +121,19 @@ static void test_keep_alive(server_t *server)
 
   check(result == HTTP_SERVER_KEEP_ALIVE, "keep-alive is honoured");
   check(strstr(memory.outgoing, "Connection: keep-alive") != NULL, "reply says keep-alive");
-  check(strstr(memory.outgoing, "<AppTitle>Desktop</AppTitle>") != NULL, "body holds the app");
+  char expected[64];
+  snprintf(expected, sizeof(expected), "<AppTitle>%s</AppTitle>", kFixtureAppTitle);
+  check(strstr(memory.outgoing, expected) != NULL, "body holds the app");
 }
 
 static void test_launch(server_t *server)
 {
   memory_stream_t memory;
   memset(&memory, 0, sizeof(memory));
-  const char *request =
-      "GET /launch?appid=881448767&mode=1280x720x60&rikey=00112233445566778899aabbccddeeff"
-      "&rikeyid=9 HTTP/1.1\r\n\r\n";
+  char request[256];
+  snprintf(request, sizeof(request),
+           "GET /launch?appid=%d&mode=%dx%dx%d&rikey=%s&rikeyid=%d HTTP/1.1\r\n\r\n", kFixtureAppId,
+           kFixtureWidth, kFixtureHeight, kFixtureFps, kFixtureRiKey, kFixtureRiKeyId);
   memory.incoming = request;
   memory.incoming_length = strlen(request);
 
@@ -134,8 +142,10 @@ static void test_launch(server_t *server)
   check(http_server_handle_one(server, &stream, error, sizeof(error)) == HTTP_SERVER_CLOSE,
         "launch answers and closes");
   check(strstr(memory.outgoing, "HTTP/1.1 200 OK") != NULL, "launch is 200");
-  check(strstr(memory.outgoing, "<sessionUrl0>rtspenc://127.0.0.1:48010</sessionUrl0>") != NULL,
-        "launch returns the RTSP URL");
+  char expected[128];
+  snprintf(expected, sizeof(expected), "<sessionUrl0>rtspenc://%s:%d</sessionUrl0>", kFixtureAddress,
+           kFixtureRtspPort);
+  check(strstr(memory.outgoing, expected) != NULL, "launch returns the RTSP URL");
   check(server->state == SERVER_STATE_STREAMING, "launch moved the server to streaming");
 
   // Content-Length has to match the body byte for byte, or a client waits forever.
