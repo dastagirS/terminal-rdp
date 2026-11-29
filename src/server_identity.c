@@ -75,7 +75,7 @@ static bool run_command(char *const argv[], char *error, size_t error_size)
 
 static bool generate_certificate(const server_identity_t *identity, char *error, size_t error_size)
 {
-  char subject[128];
+  char subject[160];
   snprintf(subject, sizeof(subject), "/CN=%s", kCommonName);
   char days[16];
   snprintf(days, sizeof(days), "%d", kDaysValid);
@@ -102,12 +102,23 @@ bool server_identity_ensure(server_identity_t *identity, char *error, size_t err
 {
   memset(identity, 0, sizeof(*identity));
 
-  char directory[SERVER_PATH_MAX];
+  // Smaller than the path buffers so the joined result can never be truncated
+  // silently, which is what -Wformat-truncation is warning about.
+  char directory[SERVER_PATH_MAX / 4];
   if (!build_config_directory(directory, sizeof(directory), error, error_size)) {
     return false;
   }
-  snprintf(identity->certificate_path, sizeof(identity->certificate_path), "%s/server.crt", directory);
-  snprintf(identity->key_path, sizeof(identity->key_path), "%s/server.key", directory);
+  int written = snprintf(identity->certificate_path, sizeof(identity->certificate_path),
+                         "%s/server.crt", directory);
+  if (written < 0 || (size_t)written >= sizeof(identity->certificate_path)) {
+    snprintf(error, error_size, "identity path is too long");
+    return false;
+  }
+  written = snprintf(identity->key_path, sizeof(identity->key_path), "%s/server.key", directory);
+  if (written < 0 || (size_t)written >= sizeof(identity->key_path)) {
+    snprintf(error, error_size, "identity path is too long");
+    return false;
+  }
 
   bool have_pair = file_exists(identity->certificate_path) && file_exists(identity->key_path);
   if (!have_pair) {
