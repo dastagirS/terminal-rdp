@@ -4,14 +4,14 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "moonlight_import.h"
-
 // The certificate and key a serving host presents to clients. Clients pin this
 // certificate, so it has to be stable across runs: it is generated once and then
 // reused from the config directory.
+enum { SERVER_PATH_MAX = 4096 };
+
 typedef struct {
-  char certificate_path[MAX_TEXT * 2];
-  char key_path[MAX_TEXT * 2];
+  char certificate_path[SERVER_PATH_MAX];
+  char key_path[SERVER_PATH_MAX];
 } server_identity_t;
 
 // Generates the pair with the system openssl when missing, and fills identity.

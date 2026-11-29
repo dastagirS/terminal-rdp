@@ -75,7 +75,7 @@ static bool run_command(char *const argv[], char *error, size_t error_size)
 
 static bool generate_certificate(const server_identity_t *identity, char *error, size_t error_size)
 {
-  char subject[MAX_TEXT];
+  char subject[128];
   snprintf(subject, sizeof(subject), "/CN=%s", kCommonName);
   char days[16];
   snprintf(days, sizeof(days), "%d", kDaysValid);
@@ -102,7 +102,7 @@ bool server_identity_ensure(server_identity_t *identity, char *error, size_t err
 {
   memset(identity, 0, sizeof(*identity));
 
-  char directory[MAX_TEXT * 2];
+  char directory[SERVER_PATH_MAX];
   if (!build_config_directory(directory, sizeof(directory), error, error_size)) {
     return false;
   }

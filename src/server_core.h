@@ -4,13 +4,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "moonlight_import.h"
-
 // The serve side of the Moonlight protocol, split from the transport so it can be
 // tested without sockets, TLS or a display. Endpoints are answered here; a later
 // layer owns the HTTP/TLS plumbing and the RTSP/control/video streams.
 
-enum { SERVER_MAX_APPS = 8 };
+// Local text size: this header must not depend on the client headers, because the
+// Linux build compiles the server without them.
+enum { SERVER_TEXT_MAX = 256, SERVER_MAX_APPS = 8 };
 
 typedef enum {
   SERVER_STATE_IDLE = 0,
@@ -27,14 +27,14 @@ enum {
 
 typedef struct {
   int id;
-  char title[MAX_TEXT];
+  char title[SERVER_TEXT_MAX];
 } server_app_t;
 
 typedef struct {
-  char hostname[MAX_TEXT];
+  char hostname[SERVER_TEXT_MAX];
   char version[32];
   // Address put into the session URL, so a client is told where to reach RTSP.
-  char address[MAX_TEXT];
+  char address[SERVER_TEXT_MAX];
   unsigned short http_port;
   unsigned short https_port;
   unsigned short rtsp_port;
@@ -58,7 +58,7 @@ typedef struct {
   server_state_t state;
   // 0 when idle.
   int running_app_id;
-  char running_title[MAX_TEXT];
+  char running_title[SERVER_TEXT_MAX];
   char session_id[40];
   char rikey[33];
   unsigned int rikey_id;

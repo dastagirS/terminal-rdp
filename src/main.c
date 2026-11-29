@@ -24,7 +24,7 @@
 #endif
 
 // Ports Sunshine uses, so clients need no configuration.
-#ifndef TERMINAL_RDP_SERVE_ONLY
+// Ports Sunshine uses, so clients need no configuration.
 static const unsigned short kServeHttpPort = 47989;
 static const unsigned short kServeHttpsPort = 47984;
 static const unsigned short kServeRtspPort = 48010;
@@ -39,15 +39,19 @@ static void handle_serve_signal(int signal_number)
   g_serve_interrupted = 1;
 }
 
+static int fail(const char *message)
+{
+  log_error("%s", message);
+  return 1;
+}
+
 static const int kDefaultWidth = 1280;
 static const int kDefaultHeight = 720;
 static const int kDefaultFps = 30;
 
-typedef struct {
-  identity_t identity;
-  host_entry_t hosts[MAX_HOSTS];
-  int host_count;
-} client_t;
+// Error buffers are sized here rather than from the client headers, which the
+// serve-only build does not compile.
+enum { MAIN_ERROR_SIZE = 512 };
 
 static void usage(FILE *out)
 {
@@ -103,16 +107,10 @@ static void usage(FILE *out)
           kDefaultWidth, kDefaultHeight, kDefaultFps);
 }
 
-static int fail(const char *message)
-{
-  log_error("%s", message);
-  return 1;
-}
-
 // Log flags are global so they work in any position and for any command.
 static int parse_log_flags(int *argc, char **argv, bool *trace)
 {
-  char error[MAX_TEXT * 2];
+  char error[MAIN_ERROR_SIZE];
   const char *path = NULL;
   log_level_t level = LOG_LEVEL_INFO;
   *trace = false;
@@ -147,6 +145,15 @@ static int parse_log_flags(int *argc, char **argv, bool *trace)
   }
   return 0;
 }
+
+#ifndef TERMINAL_RDP_SERVE_ONLY
+typedef struct {
+  identity_t identity;
+  host_entry_t hosts[MAX_HOSTS];
+  int host_count;
+} client_t;
+
+
 
 static int load_client(client_t *client)
 {
@@ -484,6 +491,66 @@ static bool parse_stream_options(int argc, char **argv, int first, stream_option
   return true;
 }
 
+static int command_stream(client_t *client, const char *needle, const char *app_needle, int argc,
+                          char **argv, int first)
+{
+  const host_entry_t *host = resolve_host(client, needle);
+  if (host == NULL) {
+    return 1;
+  }
+
+  char error[MAX_TEXT * 2];
+  stream_options_t options;
+  if (!parse_stream_options(argc, argv, first, &options, error, sizeof(error))) {
+    return fail(error);
+  }
+
+  app_entry_t app;
+  if (!resolve_app(client, host, app_needle, &app, error, sizeof(error))) {
+    return fail(error);
+  }
+
+  int result = stream_run(&client->identity, host, &app, &options, error, sizeof(error));
+  if (result == 1 && error[0] != '\0') {
+    return fail(error);
+  }
+  return result == 2 ? 2 : 0;
+}
+
+static int command_cancel(client_t *client, const char *needle)
+{
+  const host_entry_t *host = resolve_host(client, needle);
+  if (host == NULL) {
+    return 1;
+  }
+
+  char error[MAX_TEXT * 2];
+  server_info_t info;
+  if (!sunshine_server_info(&client->identity, host, &info, error, sizeof(error))) {
+    return fail(error);
+  }
+  if (info.current_game[0] == '\0' || strcmp(info.current_game, "0") == 0) {
+    printf("no session running on %s\n", host->name);
+    return 0;
+  }
+
+  if (!sunshine_cancel(&client->identity, host, error, sizeof(error))) {
+    return fail(error);
+  }
+
+  // Sunshine answers /cancel with 200 even when it can't end the session, so the
+  // host's own report is the only trustworthy confirmation.
+  if (!sunshine_server_info(&client->identity, host, &info, error, sizeof(error))) {
+    return fail(error);
+  }
+  if (info.current_game[0] != '\0' && strcmp(info.current_game, "0") != 0) {
+    return fail("cancel was accepted but the host still reports a session; "
+                "another client may own it");
+  }
+  printf("cancelled %s\n", host->name);
+  return 0;
+}
+
 #endif
 
 // Serves the Moonlight control endpoints until interrupted. Video does not flow
@@ -583,66 +650,6 @@ static int command_serve(char *error, size_t error_size)
   transport_destroy(plain);
   log_info("serve stopped after %llu launches, %llu cancels, %llu rejected",
            server.launches, server.cancels, server.rejected);
-  return 0;
-}
-
-static int command_stream(client_t *client, const char *needle, const char *app_needle, int argc,
-                          char **argv, int first)
-{
-  const host_entry_t *host = resolve_host(client, needle);
-  if (host == NULL) {
-    return 1;
-  }
-
-  char error[MAX_TEXT * 2];
-  stream_options_t options;
-  if (!parse_stream_options(argc, argv, first, &options, error, sizeof(error))) {
-    return fail(error);
-  }
-
-  app_entry_t app;
-  if (!resolve_app(client, host, app_needle, &app, error, sizeof(error))) {
-    return fail(error);
-  }
-
-  int result = stream_run(&client->identity, host, &app, &options, error, sizeof(error));
-  if (result == 1 && error[0] != '\0') {
-    return fail(error);
-  }
-  return result == 2 ? 2 : 0;
-}
-
-static int command_cancel(client_t *client, const char *needle)
-{
-  const host_entry_t *host = resolve_host(client, needle);
-  if (host == NULL) {
-    return 1;
-  }
-
-  char error[MAX_TEXT * 2];
-  server_info_t info;
-  if (!sunshine_server_info(&client->identity, host, &info, error, sizeof(error))) {
-    return fail(error);
-  }
-  if (info.current_game[0] == '\0' || strcmp(info.current_game, "0") == 0) {
-    printf("no session running on %s\n", host->name);
-    return 0;
-  }
-
-  if (!sunshine_cancel(&client->identity, host, error, sizeof(error))) {
-    return fail(error);
-  }
-
-  // Sunshine answers /cancel with 200 even when it can't end the session, so the
-  // host's own report is the only trustworthy confirmation.
-  if (!sunshine_server_info(&client->identity, host, &info, error, sizeof(error))) {
-    return fail(error);
-  }
-  if (info.current_game[0] != '\0' && strcmp(info.current_game, "0") != 0) {
-    return fail("cancel was accepted but the host still reports a session; "
-                "another client may own it");
-  }
-  printf("cancelled %s\n", host->name);
   return 0;
 }
 
@@ -747,7 +754,7 @@ int main(int argc, char **argv)
     sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
-    char serve_error[MAX_TEXT * 2];
+    char serve_error[MAIN_ERROR_SIZE];
     serve_error[0] = '\0';
     status = command_serve(serve_error, sizeof(serve_error));
   } else if (strcmp(command, "pair") == 0) {
@@ -757,7 +764,9 @@ int main(int argc, char **argv)
     usage(stderr);
   }
 
+#ifndef TERMINAL_RDP_SERVE_ONLY
 finish:
+#endif
   log_info("exit %d", status);
   log_close();
   return status;
