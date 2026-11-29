@@ -1,0 +1,122 @@
+name: build and release
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "tag to publish, for example v0.1.0"
+        required: true
+        type: string
+
+# Branch and pull request runs only build and test. Tag pushes and manual runs
+# also publish the two archives as a release.
+env:
+  VERSION: ${{ github.event.inputs.version || github.ref_name }}
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends build-essential libssl-dev libcurl4-openssl-dev
+      - name: Build
+        run: make
+      - name: Test
+        run: make test
+      - name: Smoke test the listener
+        run: |
+          set -euo pipefail
+          ./terminal-rdp serve --log-file /tmp/serve.log &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          # The plain port answers /serverinfo and the TLS port answers the rest,
+          # mirroring Sunshine, so this covers the OpenSSL path end to end.
+          for attempt in $(seq 1 40); do
+            curl -sf --max-time 2 http://127.0.0.1:47989/serverinfo -o /tmp/serverinfo.xml && break
+            sleep 0.5
+          done
+          grep -q '<HttpsPort>47984</HttpsPort>' /tmp/serverinfo.xml
+          curl -sfk --max-time 5 https://127.0.0.1:47984/applist | tee /tmp/applist.xml | grep -q '<AppTitle>Desktop</AppTitle>'
+          curl -sfk --max-time 5 \
+            "https://127.0.0.1:47984/launch?appid=881448767&mode=1280x720x60&rikey=000102030405060708090a0b0c0d0e0f&rikeyid=7" \
+            | tee /tmp/launch.xml | grep -q 'rtspenc://127.0.0.1:48010'
+          curl -sf --max-time 5 http://127.0.0.1:47989/serverinfo | grep -q 'SUNSHINE_SERVER_BUSY'
+          curl -sfk --max-time 5 https://127.0.0.1:47984/cancel | grep -q 'status_code="200"'
+          curl -sf --max-time 5 http://127.0.0.1:47989/serverinfo | grep -q 'SUNSHINE_SERVER_FREE'
+          echo "smoke test passed"
+      - name: Package
+        run: |
+          set -euo pipefail
+          # A pull request ref contains a slash, which cannot appear in a file name.
+          version="$(printf '%s' "$VERSION" | tr '/' '-')"
+          mkdir -p dist
+          tar czf "dist/terminal-rdp-${version}-linux-x86_64.tar.gz" terminal-rdp README.md LICENSE
+          ls -lh dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-x86_64
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  macos-arm64:
+    # Apple silicon runner: the client half needs VideoToolbox and vImage.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: make
+      - name: Test
+        run: make test
+      - name: Package
+        run: |
+          set -euo pipefail
+          version="$(printf '%s' "$VERSION" | tr '/' '-')"
+          mkdir -p dist
+          tar czf "dist/terminal-rdp-${version}-macos-arm64.tar.gz" terminal-rdp README.md LICENSE
+          ls -lh dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-arm64
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [linux-x86_64, macos-arm64]
+    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum ./*.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets=(dist/*.tar.gz dist/SHA256SUMS.txt)
+          # Re-running a release has to replace the archives, not fail on them.
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $VERSION exists, replacing its assets"
+            gh release upload "$VERSION" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$VERSION" "${assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" --title "$VERSION" --generate-notes
+          fi
+          gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[] | .name + " " + (.size|tostring) + " bytes"'

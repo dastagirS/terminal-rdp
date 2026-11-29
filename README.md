@@ -29,8 +29,12 @@ Measured on an M-series Mac in a live Rex pane (734x798, 60 frames):
 make
 ```
 
+On macOS this builds the client and the server. Linux builds the server only,
+because the client's decoder and crypto are VideoToolbox and CommonCrypto; there
+it needs OpenSSL headers (`libssl-dev` on Debian and Ubuntu).
+
 System frameworks and libraries only: CoreFoundation, curl, Accelerate,
-VideoToolbox, Security, CommonCrypto. No OpenSSL, Qt, SDL or FFmpeg.
+VideoToolbox, Security, CommonCrypto. No OpenSSL, Qt, SDL or FFmpeg on macOS.
 
 `vendor/moonlight-common-c` is moonlight-common-c plus its bundled ENet fork,
 vendored at the commit recorded in `vendor/moonlight-common-c/VENDORED.md`. The
@@ -44,8 +48,17 @@ written out.
 make test
 ```
 
-Three suites run: AES-GCM NIST vectors, a decode round trip, and the terminal
-input parser.
+Five suites run on macOS: AES-GCM NIST vectors, a decode round trip, the terminal
+input parser, the control-plane replies, and the HTTP server. Linux runs the last
+two.
+
+## Releases
+
+Pushing a `v*` tag, or running the *build and release* workflow by hand with a
+version, publishes `terminal-rdp-<version>-macos-arm64.tar.gz` and
+`terminal-rdp-<version>-linux-x86_64.tar.gz` with a `SHA256SUMS.txt`. Each archive
+holds the binary, this README and the licence. Branch and pull request runs only
+build, test and smoke test the listener.
 
 The decode test encodes frames with VideoToolbox, repacks them the way
 moonlight-common-c delivers them (Annex-B buffer lists, with the parameter sets
