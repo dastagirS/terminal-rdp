@@ -30,7 +30,9 @@ CLIENT_SOURCES := src/http.c src/moonlight_import.c src/sunshine.c src/platform_
 
 ifeq ($(PLATFORM),Linux)
 OUR_SOURCES := $(SERVE_SOURCES)
-OUR_CFLAGS += -DTERMINAL_RDP_SERVE_ONLY
+# A strict -std=c11 hides the POSIX declarations glibc keeps behind feature
+# macros, the same way macOS needs _DARWIN_C_SOURCE.
+OUR_CFLAGS += -DTERMINAL_RDP_SERVE_ONLY -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
 LIBS := -lssl -lcrypto
 TEST_LIBS := -lcurl
 else
