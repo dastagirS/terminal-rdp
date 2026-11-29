@@ -1,5 +1,17 @@
+# The stamp and FORCE helper rules below would otherwise become the default goal.
+.DEFAULT_GOAL := terminal-rdp
+
 CC ?= cc
 PLATFORM ?= $(shell uname -s)
+
+# Reported by `terminal-rdp version` and by /serverinfo. The release workflow passes
+# VERSION from the tag; a local build derives it from git so no binary claims to be
+# a release it is not.
+GIT_VERSION := $(shell git describe --tags --always --dirty 2>/dev/null)
+VERSION ?= $(if $(GIT_VERSION),$(GIT_VERSION),0.0.0-unknown)
+# The leading v comes off the tag so a release build and a git describe build report
+# the same string, whether the version came from the tag or was passed in.
+VERSION := $(patsubst v%,%,$(VERSION))
 
 # -std=c11 hides struct timespec and clock_gettime on macOS unless the Darwin
 # extensions are requested.
@@ -23,8 +35,9 @@ VENDOR_CFLAGS := -std=gnu11 -O2 -w -D_DARWIN_C_SOURCE $(VENDOR_DEFINES) $(VENDOR
 
 # Serving is portable; the terminal client needs VideoToolbox, vImage and
 # CommonCrypto, so Linux builds the serve half only.
-SERVE_SOURCES := src/main.c src/log.c src/memory.c src/server_core.c src/server_identity.c \
-                 src/http_server.c src/transport.c src/transport_plain.c src/transport_openssl.c
+SERVE_SOURCES := src/main.c src/log.c src/memory.c src/version.c src/server_core.c \
+                 src/server_identity.c src/http_server.c src/transport.c src/transport_plain.c \
+                 src/transport_openssl.c
 CLIENT_SOURCES := src/http.c src/moonlight_import.c src/sunshine.c src/platform_crypto_apple.c \
                   src/stream.c src/decoder.c src/presenter.c src/terminal_input.c
 
@@ -43,6 +56,19 @@ LIBS := -lcurl -lz -framework CoreFoundation -framework Security -framework Vide
 TEST_LIBS := -lcurl -lz -framework CoreFoundation -framework Security
 endif
 OUR_OBJECTS := $(OUR_SOURCES:%.c=build/%.o)
+
+# The define is a C string literal, so both quoting layers are needed: make keeps
+# the single quotes, the shell turns them into the literal double quotes.
+OUR_CFLAGS += -DTERMINAL_RDP_VERSION='"$(VERSION)"'
+
+# The version arrives as a compiler flag, which make cannot track, and a stale one
+# would mislabel a release. Staleness cannot carry it either: GNU make 3.81, which
+# macOS ships, compares timestamps too coarsely to see a rebuild in the same second.
+# So version.o is recompiled and the binary is relinked on every run. That costs about
+# half a second.
+.PHONY: terminal-rdp FORCE
+FORCE:
+build/src/version.o: FORCE
 
 # PlatformCrypto.c is excluded: src/platform_crypto_apple.c implements the same
 # symbols on CommonCrypto instead of OpenSSL/MbedTLS.
@@ -63,11 +89,11 @@ DEPENDENCIES := $(OBJECTS:.o=.d)
 terminal-rdp: $(OBJECTS)
 	$(CC) $(OUR_CFLAGS) -o $@ $(OBJECTS) $(LIBS)
 
-build/src/%.o: src/%.c
+build/src/%.o: src/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -MMD -MP -c -o $@ $<
 
-build/vendor/%.o: vendor/%.c
+build/vendor/%.o: vendor/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(VENDOR_CFLAGS) -MMD -MP -c -o $@ $<
 

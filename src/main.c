@@ -13,6 +13,7 @@
 #include "server_core.h"
 #include "server_identity.h"
 #include "transport.h"
+#include "version.h"
 
 // Serving runs on any platform. The client half needs VideoToolbox, vImage and
 // CommonCrypto, so it is compiled out of the Linux build.
@@ -23,7 +24,6 @@
 #include "sunshine.h"
 #endif
 
-// Ports Sunshine uses, so clients need no configuration.
 // Ports Sunshine uses, so clients need no configuration.
 static const unsigned short kServeHttpPort = 47989;
 static const unsigned short kServeHttpsPort = 47984;
@@ -61,6 +61,7 @@ static void usage(FILE *out)
           "\n"
           "Usage:\n"
           "  terminal-rdp serve [--plain-http]                  serve this desktop\n"
+          "  terminal-rdp version                               print the version\n"
           "\n"
           "  --log-level L error, warn, info (default) or debug\n"
           "  --log-file P  log destination\n"
@@ -81,6 +82,7 @@ static void usage(FILE *out)
           "  terminal-rdp paint-test [--seconds N] [--fps N]    check kitty graphics, no host needed\n"
           "  terminal-rdp serve [--plain-http]                  host side: serve this desktop\n"
           "  terminal-rdp pair <host> <pin>                     not implemented yet\n"
+          "  terminal-rdp version                               print the version\n"
           "\n"
           "Launch options:\n"
           "  --width N     stream width in pixels (default %d)\n"
@@ -566,7 +568,7 @@ static int command_serve(char *error, size_t error_size)
   server_config_t config;
   memset(&config, 0, sizeof(config));
   gethostname(config.hostname, sizeof(config.hostname) - 1);
-  snprintf(config.version, sizeof(config.version), "terminal-rdp 0.1");
+  snprintf(config.version, sizeof(config.version), "%s", terminal_rdp_id());
   snprintf(config.address, sizeof(config.address), "127.0.0.1");
   config.http_port = kServeHttpPort;
   config.https_port = kServeHttpsPort;
@@ -662,6 +664,12 @@ int main(int argc, char **argv)
   const char *command = argv[1];
   if (strcmp(command, "help") == 0 || strcmp(command, "--help") == 0) {
     usage(stdout);
+    return 0;
+  }
+  // Answered before any logging setup, so `terminal-rdp version` works even when
+  // the log directory cannot be created.
+  if (strcmp(command, "version") == 0 || strcmp(command, "--version") == 0) {
+    printf("%s\n", terminal_rdp_id());
     return 0;
   }
 
