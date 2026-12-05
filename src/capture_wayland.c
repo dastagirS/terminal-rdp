@@ -263,8 +263,27 @@ capture_t *capture_open(const capture_config_t *config, char *error, size_t erro
 
   capture->display = wl_display_connect(NULL);
   if (capture->display == NULL) {
+    const char *display_name = getenv("WAYLAND_DISPLAY");
+    const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+    char socket_path[kErrorMax];
+    socket_path[0] = '\0';
+    const char *socket_state = "no socket path";
+    if (runtime_dir != NULL && display_name != NULL) {
+      snprintf(socket_path, sizeof socket_path, "%s/%s", runtime_dir, display_name);
+      struct stat socket_info;
+      if (stat(socket_path, &socket_info) == 0) {
+        socket_state = S_ISSOCK(socket_info.st_mode) ? "socket present" : "not a socket";
+      } else {
+        socket_state = "socket missing";
+      }
+    }
     snprintf(error, error_size,
-             "cannot open the Wayland display; is WAYLAND_DISPLAY set in this session?");
+             "cannot open the Wayland display: WAYLAND_DISPLAY=[%s] XDG_RUNTIME_DIR=[%s] "
+             "%s/wayland-?=[%s] (%s)",
+             display_name != NULL ? display_name : "unset",
+             runtime_dir != NULL ? runtime_dir : "unset",
+             runtime_dir != NULL ? runtime_dir : "?",
+             socket_path[0] != '\0' ? socket_path : "unset", socket_state);
     capture_close(capture);
     return NULL;
   }
