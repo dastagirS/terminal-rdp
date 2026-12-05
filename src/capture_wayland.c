@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "capture.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -249,8 +250,80 @@ static bool dispatch_until(capture_t *capture, const bool *flag, const char *wha
   }
 }
 
-bool capture_available(void) {
-  return getenv("WAYLAND_DISPLAY") != NULL || getenv("WAYLAND_SOCKET") != NULL;
+enum { kDisplayCandidateMax = 16, kDisplayNameMax = 32 };
+
+static const char *runtime_directory(void) {
+  static char fallback[kErrorMax];
+  const char *runtime = getenv("XDG_RUNTIME_DIR");
+  if (runtime != NULL && runtime[0] != '\0') {
+    return runtime;
+  }
+  snprintf(fallback, sizeof fallback, "/run/user/%u", (unsigned)getuid());
+  return fallback;
+}
+
+static bool socket_exists(const char *runtime, const char *name) {
+  char path[kErrorMax];
+  snprintf(path, sizeof path, "%s/%s", runtime, name);
+  struct stat info;
+  return stat(path, &info) == 0 && S_ISSOCK(info.st_mode);
+}
+
+static size_t scan_display_numbers(const char *runtime, int *numbers, size_t capacity) {
+  DIR *directory = opendir(runtime);
+  if (directory == NULL) {
+    return 0;
+  }
+  size_t count = 0;
+  struct dirent *entry = NULL;
+  while (count < capacity && (entry = readdir(directory)) != NULL) {
+    if (strncmp(entry->d_name, "wayland-", 8) != 0) {
+      continue;
+    }
+    char *end = NULL;
+    long number = strtol(entry->d_name + 8, &end, 10);
+    if (end == NULL || *end != '\0' || number < 0 || !socket_exists(runtime, entry->d_name)) {
+      continue;
+    }
+    numbers[count++] = (int)number;
+  }
+  closedir(directory);
+
+  for (size_t index = 1; index < count; index++) {
+    int value = numbers[index];
+    size_t position = index;
+    while (position > 0 && numbers[position - 1] < value) {
+      numbers[position] = numbers[position - 1];
+      position--;
+    }
+    numbers[position] = value;
+  }
+  return count;
+}
+
+static bool connect_display(capture_t *capture, char *chosen, size_t chosen_size) {
+  const char *named = getenv("WAYLAND_DISPLAY");
+  if (named != NULL && named[0] != '\0') {
+    capture->display = wl_display_connect(named);
+    if (capture->display != NULL) {
+      snprintf(chosen, chosen_size, "%s", named);
+      return true;
+    }
+  }
+
+  const char *runtime = runtime_directory();
+  int numbers[kDisplayCandidateMax];
+  size_t count = scan_display_numbers(runtime, numbers, kDisplayCandidateMax);
+  for (size_t index = 0; index < count; index++) {
+    char name[kDisplayNameMax];
+    snprintf(name, sizeof name, "wayland-%d", numbers[index]);
+    capture->display = wl_display_connect(name);
+    if (capture->display != NULL) {
+      snprintf(chosen, chosen_size, "%s", name);
+      return true;
+    }
+  }
+  return false;
 }
 
 capture_t *capture_open(const capture_config_t *config, char *error, size_t error_size) {
@@ -261,32 +334,35 @@ capture_t *capture_open(const capture_config_t *config, char *error, size_t erro
   }
   capture->include_cursor = config->include_cursor;
 
-  capture->display = wl_display_connect(NULL);
-  if (capture->display == NULL) {
+  char chosen[kDisplayNameMax];
+  chosen[0] = '\0';
+  if (!connect_display(capture, chosen, sizeof chosen)) {
     const char *display_name = getenv("WAYLAND_DISPLAY");
     const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
     char socket_path[kErrorMax];
     socket_path[0] = '\0';
-    const char *socket_state = "no socket path";
-    if (runtime_dir != NULL && display_name != NULL) {
-      snprintf(socket_path, sizeof socket_path, "%s/%s", runtime_dir, display_name);
-      struct stat socket_info;
-      if (stat(socket_path, &socket_info) == 0) {
-        socket_state = S_ISSOCK(socket_info.st_mode) ? "socket present" : "not a socket";
-      } else {
-        socket_state = "socket missing";
-      }
+    const char *socket_state = "no wayland socket found";
+    if (display_name != NULL && display_name[0] != '\0') {
+      snprintf(socket_path, sizeof socket_path, "%s/%s", runtime_directory(), display_name);
+      socket_state = socket_exists(runtime_directory(), display_name) ? "socket present"
+                                                                      : "socket missing";
     }
     snprintf(error, error_size,
              "cannot open the Wayland display: WAYLAND_DISPLAY=[%s] XDG_RUNTIME_DIR=[%s] "
-             "%s/wayland-?=[%s] (%s)",
+             "socket [%s] (%s), and no other wayland-N socket in that directory answered",
              display_name != NULL ? display_name : "unset",
              runtime_dir != NULL ? runtime_dir : "unset",
-             runtime_dir != NULL ? runtime_dir : "?",
              socket_path[0] != '\0' ? socket_path : "unset", socket_state);
     capture_close(capture);
     return NULL;
   }
+  const char *declared = getenv("WAYLAND_DISPLAY");
+  if (declared == NULL || declared[0] == '\0') {
+    log_info("capture: WAYLAND_DISPLAY was unset, using %s", chosen);
+  } else if (strcmp(declared, chosen) != 0) {
+    log_warn("capture: WAYLAND_DISPLAY=[%s] did not answer, using %s", declared, chosen);
+  }
+
   capture->registry = wl_display_get_registry(capture->display);
   if (capture->registry == NULL) {
     snprintf(error, error_size, "cannot reach the Wayland registry");

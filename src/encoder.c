@@ -47,12 +47,6 @@ encoder_t *encoder_create_named(const char *name, encoder_config_t config, char 
     if (strcmp(backends[index]->name, name) != 0) {
       continue;
     }
-    char reason[kErrorMax];
-    reason[0] = '\0';
-    if (!backends[index]->probe(reason, sizeof reason)) {
-      snprintf(error, error_size, "%s: %s", name, reason);
-      return NULL;
-    }
     return open_backend(backends[index], config, error, error_size);
   }
   snprintf(error, error_size, "unknown encoder \"%s\"", name);
@@ -75,16 +69,15 @@ encoder_t *encoder_create(encoder_config_t config, char *error, size_t error_siz
   char reason[kErrorMax];
   size_t reported = 0;
   for (size_t index = 0; index < backend_count; index++) {
-    reason[0] = '\0';
-    if (!backends[index]->probe(reason, sizeof reason)) {
-      reported += (size_t)snprintf(error + reported, error_size - reported, "%s%s: %s",
-                                   reported != 0 ? "; " : "", backends[index]->name, reason);
-      if (reported >= error_size) {
-        break;
-      }
-      continue;
+    encoder_t *encoder = open_backend(backends[index], config, reason, sizeof reason);
+    if (encoder != NULL) {
+      return encoder;
     }
-    return open_backend(backends[index], config, error, error_size);
+    reported += (size_t)snprintf(error + reported, error_size - reported, "%s%s: %s",
+                                 reported != 0 ? "; " : "", backends[index]->name, reason);
+    if (reported >= error_size) {
+      return NULL;
+    }
   }
 
   if (reported == 0) {

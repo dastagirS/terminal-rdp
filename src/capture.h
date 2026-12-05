@@ -24,5 +24,3 @@ bool capture_next(capture_t *capture, capture_frame_t *frame, char *error, size_
 void capture_close(capture_t *capture);
 
 const char *capture_name(const capture_t *capture);
-
-bool capture_available(void);

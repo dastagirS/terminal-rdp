@@ -23,7 +23,3 @@ const char *capture_name(const capture_t *capture) {
   (void)capture;
   return "none";
 }
-
-bool capture_available(void) {
-  return false;
-}

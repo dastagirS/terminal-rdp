@@ -135,42 +135,48 @@ static bool resolve_cuda(nvenc_state_t *state, char *reason, size_t reason_size)
   return true;
 }
 
-static bool create_function_list(nvenc_state_t *state, nvenc_api_version_t *chosen) {
+static bool create_function_list(nvenc_state_t *state, const nvenc_api_version_t *version) {
   typedef NVENCSTATUS (*create_instance_t)(NV_ENCODE_API_FUNCTION_LIST *);
   create_instance_t create_instance = resolve(state->encode_library, "NvEncodeAPICreateInstance");
   if (create_instance == NULL) {
     return false;
   }
-
-  for (size_t index = 0; index < sizeof kApiVersions / sizeof kApiVersions[0]; index++) {
-    NV_ENCODE_API_FUNCTION_LIST *api = calloc(1, sizeof *api);
-    if (api == NULL) {
-      return false;
-    }
-    api->version = struct_version_of(&kApiVersions[index], 2);
-    if (create_instance(api) == NV_ENC_SUCCESS) {
-      state->api = api;
-      *chosen = kApiVersions[index];
-      return true;
-    }
-    free(api);
-  }
-  return false;
-}
-
-static bool nvenc_probe(char *reason, size_t reason_size) {
-  nvenc_state_t state;
-  memset(&state, 0, sizeof state);
-  if (!load_libraries(&state, reason, reason_size)) {
+  NV_ENCODE_API_FUNCTION_LIST *api = calloc(1, sizeof *api);
+  if (api == NULL) {
     return false;
   }
-  bool usable = resolve_cuda(&state, reason, reason_size);
-  dlclose(state.encode_library);
-  dlclose(state.cuda_library);
-  return usable;
+  api->version = struct_version_of(version, 2);
+  if (create_instance(api) != NV_ENC_SUCCESS) {
+    free(api);
+    return false;
+  }
+  state->api = api;
+  return true;
+}
+
+static void drop_api(nvenc_state_t *state) {
+  free(state->api);
+  state->api = NULL;
 }
 
 static void nvenc_close(void *opaque);
+static void *nvenc_open(encoder_config_t config, char *error, size_t error_size);
+
+static bool nvenc_probe(char *reason, size_t reason_size) {
+  encoder_config_t config;
+  memset(&config, 0, sizeof config);
+  config.width = 1280;
+  config.height = 720;
+  config.fps = 30;
+  config.bitrate_kbps = 8000;
+
+  void *state = nvenc_open(config, reason, reason_size);
+  if (state == NULL) {
+    return false;
+  }
+  nvenc_close(state);
+  return true;
+}
 
 static bool configure_encoder(nvenc_state_t *state, const nvenc_api_version_t *version,
                               char *error, size_t error_size) {
@@ -325,28 +331,52 @@ static void *nvenc_open(encoder_config_t config, char *error, size_t error_size)
     return NULL;
   }
 
-  if (!create_function_list(state, &state->version)) {
-    snprintf(error, error_size, "NVENC driver is older than API 11.0");
-    nvenc_close(state);
-    return NULL;
+  // A driver can accept a too-new API version and only refuse the first real
+  // call, so every candidate is proved with a preset query before it is kept.
+  bool session_open = false;
+  char last_reason[kNvencErrorMax];
+  last_reason[0] = '\0';
+  for (size_t index = 0; index < sizeof kApiVersions / sizeof kApiVersions[0]; index++) {
+    nvenc_api_version_t candidate = kApiVersions[index];
+    if (!create_function_list(state, &candidate)) {
+      continue;
+    }
+
+    NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS session;
+    memset(&session, 0, sizeof session);
+    session.version = struct_version_of(&candidate, 1);
+    session.deviceType = NV_ENC_DEVICE_TYPE_CUDA;
+    session.device = state->cuda_context;
+    session.apiVersion = api_version_of(&candidate);
+    NVENCSTATUS status = state->api->nvEncOpenEncodeSessionEx(&session, &state->session);
+    if (status != NV_ENC_SUCCESS) {
+      snprintf(last_reason, sizeof last_reason, "API %u.%u refused the session: %s", candidate.major,
+               candidate.minor, status_text(status));
+      drop_api(state);
+      state->session = NULL;
+      continue;
+    }
+
+    if (!configure_encoder(state, &candidate, last_reason, sizeof last_reason)) {
+      state->api->nvEncDestroyEncoder(state->session);
+      state->session = NULL;
+      drop_api(state);
+      continue;
+    }
+
+    state->version = candidate;
+    session_open = true;
+    break;
   }
-  NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS session;
-  memset(&session, 0, sizeof session);
-  session.version = struct_version_of(&state->version, 1);
-  session.deviceType = NV_ENC_DEVICE_TYPE_CUDA;
-  session.device = state->cuda_context;
-  session.apiVersion = api_version_of(&state->version);
-  NVENCSTATUS status = state->api->nvEncOpenEncodeSessionEx(&session, &state->session);
-  if (status != NV_ENC_SUCCESS) {
-    snprintf(error, error_size, "NVENC refused the session: %s", status_text(status));
+
+  if (!session_open) {
+    snprintf(error, error_size,
+             "no NVENC API version this driver accepts opened an encoder (last: %s)",
+             last_reason[0] != '\0' ? last_reason : "no candidate was offered");
     nvenc_close(state);
     return NULL;
   }
 
-  if (!configure_encoder(state, &state->version, error, error_size)) {
-    nvenc_close(state);
-    return NULL;
-  }
   if (!allocate_buffers(state, error, error_size)) {
     nvenc_close(state);
     return NULL;
