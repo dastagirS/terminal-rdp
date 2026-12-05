@@ -33,8 +33,15 @@ OUR_INCLUDES := -I$(VENDOR)/src $(ENET_INCLUDES)
 # would shadow <time.h> for every file that includes it.
 VENDOR_INCLUDES := -I$(VENDOR)/src -I$(VENDOR)/nanors -I$(VENDOR)/nanors/deps/obl \
                    -I$(VENDOR)/enet/include
-# Third-party code: warnings are not our business, but errors still matter.
-VENDOR_CFLAGS := -std=gnu11 -O2 -w -D_DARWIN_C_SOURCE $(VENDOR_DEFINES) $(VENDOR_INCLUDES)
+# Third-party code: warnings are not our business, but errors still matter. Vendor
+# sources want GNU extensions, so the platform define is the same one a plain build
+# would get rather than our stricter one.
+ifeq ($(PLATFORM),Linux)
+VENDOR_PLATFORM_DEFINES := -D_DEFAULT_SOURCE
+else
+VENDOR_PLATFORM_DEFINES := -D_DARWIN_C_SOURCE
+endif
+VENDOR_CFLAGS := -std=gnu11 -O2 -w $(VENDOR_PLATFORM_DEFINES) $(VENDOR_DEFINES) $(VENDOR_INCLUDES)
 
 # Serving is portable; the terminal client needs VideoToolbox, vImage and
 # CommonCrypto, so Linux builds the serve half only.
@@ -76,14 +83,17 @@ build/src/version.o: FORCE
 
 # PlatformCrypto.c is excluded: src/platform_crypto_apple.c implements the same
 # symbols on CommonCrypto instead of OpenSSL/MbedTLS.
+# ENet carries the control channel, so the serve build needs it on every platform.
+ENET_SOURCES := $(filter-out $(VENDOR)/enet/win32.c,$(wildcard $(VENDOR)/enet/*.c))
+
 ifeq ($(PLATFORM),Linux)
-VENDOR_SOURCES :=
+VENDOR_SOURCES := $(ENET_SOURCES)
 else
 VENDOR_SOURCES := $(filter-out $(VENDOR)/src/PlatformCrypto.c,$(wildcard $(VENDOR)/src/*.c)) \
                   $(VENDOR)/nanors/rs.c \
                   $(VENDOR)/nanors/deps/obl/oblas_common.c \
                   $(VENDOR)/nanors/deps/obl/oblas_lite.c \
-                  $(filter-out $(VENDOR)/enet/win32.c,$(wildcard $(VENDOR)/enet/*.c))
+                  $(ENET_SOURCES)
 endif
 VENDOR_OBJECTS := $(VENDOR_SOURCES:%.c=build/%.o)
 
