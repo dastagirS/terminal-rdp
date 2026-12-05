@@ -39,8 +39,10 @@ typedef struct {
 } nvenc_api_version_t;
 
 static const nvenc_api_version_t kApiVersions[] = {
-    {13, 1}, {12, 1}, {12, 0}, {11, 1}, {11, 0},
+    {13, 1}, {13, 0}, {12, 2}, {12, 1}, {12, 0}, {11, 1}, {11, 0},
 };
+
+enum { kStructVersionSafetyBit = 0x80000000u, kApiVersionMinorShift = 24 };
 
 typedef struct {
   void *cuda_library;
@@ -48,6 +50,8 @@ typedef struct {
   cuda_api_t cuda;
   NV_ENCODE_API_FUNCTION_LIST *api;
   void *session;
+  nvenc_api_version_t driver_version;
+  bool driver_version_known;
   void *cuda_context;
   cuda_device_pointer_t device_memory[kNvencBufferMax];
   NV_ENC_REGISTERED_PTR registered[kNvencBufferMax];
@@ -66,7 +70,13 @@ typedef struct {
 } nvenc_state_t;
 
 static uint32_t api_version_of(const nvenc_api_version_t *version) {
-  return version->major | (version->minor << 24);
+  return version->major | (version->minor << kApiVersionMinorShift);
+}
+
+static uint32_t struct_version(const nvenc_api_version_t *version, uint32_t structure,
+                               bool needs_safety_bit) {
+  uint32_t value = api_version_of(version) | (structure << 16) | (0x7u << 28);
+  return needs_safety_bit ? (value | kStructVersionSafetyBit) : value;
 }
 
 static const char *status_text(NVENCSTATUS status) {
@@ -131,7 +141,29 @@ static bool resolve_cuda(nvenc_state_t *state, char *reason, size_t reason_size)
   return true;
 }
 
-static bool create_function_list(nvenc_state_t *state) {
+static void read_driver_version(nvenc_state_t *state) {
+  typedef NVENCSTATUS (*max_version_t)(uint32_t *);
+  max_version_t query = resolve(state->encode_library, "NvEncodeAPIGetMaxSupportedVersion");
+  uint32_t reported = 0;
+  if (query == NULL || query(&reported) != NV_ENC_SUCCESS) {
+    return;
+  }
+  state->driver_version.major = reported & 0xFF;
+  state->driver_version.minor = reported >> kApiVersionMinorShift;
+  state->driver_version_known = true;
+}
+
+static bool candidate_allowed(const nvenc_state_t *state, const nvenc_api_version_t *candidate) {
+  if (!state->driver_version_known) {
+    return true;
+  }
+  if (candidate->major != state->driver_version.major) {
+    return candidate->major < state->driver_version.major;
+  }
+  return candidate->minor <= state->driver_version.minor;
+}
+
+static bool create_function_list(nvenc_state_t *state, const nvenc_api_version_t *version) {
   typedef NVENCSTATUS (*create_instance_t)(NV_ENCODE_API_FUNCTION_LIST *);
   create_instance_t create_instance = resolve(state->encode_library, "NvEncodeAPICreateInstance");
   if (create_instance == NULL) {
@@ -141,7 +173,7 @@ static bool create_function_list(nvenc_state_t *state) {
   if (api == NULL) {
     return false;
   }
-  api->version = NV_ENCODE_API_FUNCTION_LIST_VER;
+  api->version = struct_version(version, 2, false);
   if (create_instance(api) != NV_ENC_SUCCESS) {
     free(api);
     return false;
@@ -169,10 +201,11 @@ static bool nvenc_probe(char *reason, size_t reason_size) {
   return true;
 }
 
-static bool configure_encoder(nvenc_state_t *state, char *error, size_t error_size) {
+static bool configure_encoder(nvenc_state_t *state, nvenc_api_version_t *version, char *error,
+                              size_t error_size) {
   NV_ENC_PRESET_CONFIG preset;
   memset(&preset, 0, sizeof preset);
-  preset.version = NV_ENC_PRESET_CONFIG_VER;
+  preset.version = struct_version(version, 5, true);
 
   NVENCSTATUS status =
       state->api->nvEncGetEncodePresetConfigEx(state->session, NV_ENC_CODEC_H264_GUID,
@@ -184,7 +217,7 @@ static bool configure_encoder(nvenc_state_t *state, char *error, size_t error_si
   }
 
   NV_ENC_CONFIG *config = &preset.presetCfg;
-  config->version = NV_ENC_CONFIG_VER;
+  config->version = struct_version(version, 9, true);
   uint32_t keyframe_interval = state->fps * kNvencKeyframeIntervalSeconds;
   config->profileGUID = NV_ENC_H264_PROFILE_HIGH_GUID;
   config->gopLength = keyframe_interval;
@@ -203,7 +236,7 @@ static bool configure_encoder(nvenc_state_t *state, char *error, size_t error_si
 
   NV_ENC_INITIALIZE_PARAMS initialize;
   memset(&initialize, 0, sizeof initialize);
-  initialize.version = NV_ENC_INITIALIZE_PARAMS_VER;
+  initialize.version = struct_version(version, 7, true);
   initialize.encodeGUID = NV_ENC_CODEC_H264_GUID;
   initialize.presetGUID = NV_ENC_PRESET_P1_GUID;
   initialize.encodeWidth = state->width;
@@ -250,7 +283,7 @@ static bool allocate_buffers(nvenc_state_t *state, char *error, size_t error_siz
 
     NV_ENC_REGISTER_RESOURCE resource;
     memset(&resource, 0, sizeof resource);
-    resource.version = NV_ENC_REGISTER_RESOURCE_VER;
+    resource.version = struct_version(&state->version, 5, false);
     resource.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_CUDADEVICEPTR;
     resource.width = state->width;
     resource.height = state->height;
@@ -268,7 +301,7 @@ static bool allocate_buffers(nvenc_state_t *state, char *error, size_t error_siz
 
   NV_ENC_CREATE_BITSTREAM_BUFFER create;
   memset(&create, 0, sizeof create);
-  create.version = NV_ENC_CREATE_BITSTREAM_BUFFER_VER;
+  create.version = struct_version(&state->version, 1, false);
   create.size = kNvencBitstreamMax;
   NVENCSTATUS status = state->api->nvEncCreateBitstreamBuffer(state->session, &create);
   if (status != NV_ENC_SUCCESS) {
@@ -324,12 +357,10 @@ static void *nvenc_open(encoder_config_t config, char *error, size_t error_size)
 
   // A driver can accept a too-new API version and only refuse the first real
   // call, so every candidate is proved with a preset query before it is kept.
-  if (!create_function_list(state)) {
-    snprintf(error, error_size,
-             "the NVENC library refused API %u.%u; it predates this build's headers",
-             (unsigned)(NVENCAPI_VERSION & 0xFF), (unsigned)(NVENCAPI_VERSION >> 24));
-    nvenc_close(state);
-    return NULL;
+  read_driver_version(state);
+  if (state->driver_version_known) {
+    log_info("encoder: driver reports NVENC API %u.%u", state->driver_version.major,
+             state->driver_version.minor);
   }
 
   bool session_open = false;
@@ -337,10 +368,18 @@ static void *nvenc_open(encoder_config_t config, char *error, size_t error_size)
   last_reason[0] = '\0';
   for (size_t index = 0; index < sizeof kApiVersions / sizeof kApiVersions[0]; index++) {
     nvenc_api_version_t candidate = kApiVersions[index];
+    if (!candidate_allowed(state, &candidate)) {
+      continue;
+    }
+    if (!create_function_list(state, &candidate)) {
+      log_info("encoder: nvenc %u.%u was refused before a session opened", candidate.major,
+               candidate.minor);
+      continue;
+    }
 
     NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS session;
     memset(&session, 0, sizeof session);
-    session.version = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER;
+    session.version = struct_version(&candidate, 1, false);
     session.deviceType = NV_ENC_DEVICE_TYPE_CUDA;
     session.device = state->cuda_context;
     session.apiVersion = api_version_of(&candidate);
@@ -351,14 +390,18 @@ static void *nvenc_open(encoder_config_t config, char *error, size_t error_size)
       log_info("encoder: nvenc %u.%u refused the session: %s", candidate.major, candidate.minor,
                status_text(status));
       state->session = NULL;
+      free(state->api);
+      state->api = NULL;
       continue;
     }
 
-    if (!configure_encoder(state, last_reason, sizeof last_reason)) {
+    if (!configure_encoder(state, &candidate, last_reason, sizeof last_reason)) {
       log_info("encoder: nvenc %u.%u refused the configuration: %s", candidate.major,
                candidate.minor, last_reason);
       state->api->nvEncDestroyEncoder(state->session);
       state->session = NULL;
+      free(state->api);
+      state->api = NULL;
       continue;
     }
 
@@ -410,7 +453,7 @@ static bool nvenc_encode(void *opaque, const uint8_t *bgra, size_t bgra_stride,
 
   NV_ENC_MAP_INPUT_RESOURCE map;
   memset(&map, 0, sizeof map);
-  map.version = NV_ENC_MAP_INPUT_RESOURCE_VER;
+  map.version = struct_version(&state->version, 4, false);
   map.registeredResource = state->registered[slot];
   NVENCSTATUS status = state->api->nvEncMapInputResource(state->session, &map);
   if (status != NV_ENC_SUCCESS) {
@@ -420,7 +463,7 @@ static bool nvenc_encode(void *opaque, const uint8_t *bgra, size_t bgra_stride,
 
   NV_ENC_PIC_PARAMS picture;
   memset(&picture, 0, sizeof picture);
-  picture.version = NV_ENC_PIC_PARAMS_VER;
+  picture.version = struct_version(&state->version, 7, true);
   picture.inputWidth = state->width;
   picture.inputHeight = state->height;
   picture.inputPitch = state->width;
@@ -448,7 +491,7 @@ static bool nvenc_encode(void *opaque, const uint8_t *bgra, size_t bgra_stride,
 
   NV_ENC_LOCK_BITSTREAM lock;
   memset(&lock, 0, sizeof lock);
-  lock.version = NV_ENC_LOCK_BITSTREAM_VER;
+  lock.version = struct_version(&state->version, 2, true);
   lock.outputBitstream = state->bitstream;
   status = state->api->nvEncLockBitstream(state->session, &lock);
   if (status != NV_ENC_SUCCESS) {
