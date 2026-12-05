@@ -197,9 +197,22 @@ bool server_parse_request_line(const char *line, server_request_t *request)
   return true;
 }
 
+// A host can be reachable on several addresses at once, for example a LAN address
+// and a Tailscale one. The address the client actually used is the only one that is
+// guaranteed to work for the rest of the session, so it wins over any configured
+// value.
+static const char *advertised_address(const server_t *server, const char *local_address)
+{
+  if (local_address != NULL && local_address[0] != '\0') {
+    return local_address;
+  }
+  return server->config.address;
+}
+
 // /serverinfo is the only document a client reads before pairing, so every field
 // the client parses has to be present, not just the ones this server cares about.
-static int handle_server_info(server_t *server, char *body, size_t body_size)
+static int handle_server_info(server_t *server, const char *local_address, char *body,
+                              size_t body_size)
 {
   const char *current_game = server->state == SERVER_STATE_STREAMING ? server->running_title : "";
   snprintf(body, body_size,
@@ -219,7 +232,8 @@ static int handle_server_info(server_t *server, char *body, size_t body_size)
            "<state>%s</state>\n"
            "</root>\n",
            server->config.hostname, server->config.version, server->config.version,
-           server->config.https_port, server->config.http_port, server->config.address,
+           server->config.https_port, server->config.http_port,
+           advertised_address(server, local_address),
            server->config.codec_mode_support, current_game,
            server->state == SERVER_STATE_STREAMING ? "SUNSHINE_SERVER_BUSY" : "SUNSHINE_SERVER_FREE");
   return SERVER_STATUS_OK;
@@ -252,8 +266,8 @@ static int handle_app_list(server_t *server, char *body, size_t body_size)
 }
 
 // /launch and /resume share the same request parameters and the same reply shape.
-static int start_session(server_t *server, const server_request_t *request, char *body,
-                         size_t body_size)
+static int start_session(server_t *server, const server_request_t *request,
+                         const char *local_address, char *body, size_t body_size)
 {
   long app_id = query_long(request->query, "appid", 0);
   const server_app_t *app = NULL;
@@ -333,7 +347,8 @@ static int start_session(server_t *server, const server_request_t *request, char
            "<sessionUrl0>rtspenc://%s:%u</sessionUrl0>\n"
            "<gamesession>%s</gamesession>\n"
            "</root>\n",
-           server->config.address, server->config.rtsp_port, server->session_id);
+           advertised_address(server, local_address), server->config.rtsp_port,
+           server->session_id);
   return SERVER_STATUS_OK;
 }
 
@@ -352,20 +367,21 @@ static int cancel_session(server_t *server, char *body, size_t body_size)
   return SERVER_STATUS_OK;
 }
 
-int server_handle(server_t *server, const server_request_t *request, char *body, size_t body_size)
+int server_handle(server_t *server, const server_request_t *request, const char *local_address,
+                  char *body, size_t body_size)
 {
   if (server == NULL || request == NULL || body == NULL || body_size == 0) {
     return SERVER_STATUS_BAD_REQUEST;
   }
 
   if (strcmp(request->path, "/serverinfo") == 0) {
-    return handle_server_info(server, body, body_size);
+    return handle_server_info(server, local_address, body, body_size);
   }
   if (strcmp(request->path, "/applist") == 0) {
     return handle_app_list(server, body, body_size);
   }
   if (strcmp(request->path, "/launch") == 0 || strcmp(request->path, "/resume") == 0) {
-    return start_session(server, request, body, body_size);
+    return start_session(server, request, local_address, body, body_size);
   }
   if (strcmp(request->path, "/cancel") == 0) {
     return cancel_session(server, body, body_size);

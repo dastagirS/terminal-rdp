@@ -11,6 +11,7 @@
 #if defined(__linux__)
 
 #include <errno.h>
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <openssl/err.h>
@@ -32,6 +33,8 @@ typedef struct {
 
 typedef struct {
   int fd;
+  // The local address the client reached us on, filled in at accept time.
+  char local_address[INET_ADDRSTRLEN];
   SSL *session;
 } tls_connection_t;
 
@@ -39,6 +42,8 @@ static transport_accept_result_t tls_accept(void *implementation, byte_stream_t 
                                             void **connection, char *error, size_t error_size);
 
 static int tls_native_fd(void *implementation);
+
+static const char *tls_local_address(void *implementation, void *connection);
 
 static void tls_close_connection(void *implementation, void *connection);
 
@@ -153,6 +158,7 @@ bool tls_transport_open(const transport_config_t *config, transport_backend_t *b
   log_info("transport: TLS on port %u with %s", config->port, config->certificate_path);
   backend->accept = tls_accept;
   backend->native_fd = tls_native_fd;
+  backend->local_address = tls_local_address;
   backend->close_connection = tls_close_connection;
   backend->destroy = tls_destroy;
   backend->implementation = listener;
@@ -179,6 +185,18 @@ static transport_accept_result_t tls_accept(void *implementation, byte_stream_t 
     return TRANSPORT_FAILED;
   }
   session->fd = fd;
+
+  // getsockname on the accepted socket reports the address the client dialed, so
+  // the session URL points at that same address rather than at a guess.
+  struct sockaddr_in local;
+  socklen_t local_length = sizeof(local);
+  if (getsockname(fd, (struct sockaddr *)&local, &local_length) == 0) {
+    if (inet_ntop(AF_INET, &local.sin_addr, session->local_address,
+                  sizeof(session->local_address)) == NULL) {
+      session->local_address[0] = '\0';
+    }
+  }
+
   session->session = SSL_new(listener->context);
   if (session->session == NULL) {
     log_ssl_error("cannot create a TLS session");
@@ -210,6 +228,13 @@ static int tls_native_fd(void *implementation)
 {
   tls_listener_t *listener = implementation;
   return listener->listen_fd;
+}
+
+static const char *tls_local_address(void *implementation, void *connection)
+{
+  (void)implementation;
+  const tls_connection_t *session = connection;
+  return session == NULL ? "" : session->local_address;
 }
 
 static void tls_close_connection(void *implementation, void *connection)

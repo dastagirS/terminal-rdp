@@ -27,8 +27,10 @@ enum {
 
 static const char kFixtureHostname[] = "test-host";
 static const char kFixtureVersion[] = "0.0.0-test";
-// The RFC 5737 documentation range, so the value can never be a real host.
+// The RFC 5737 documentation ranges, so neither value can be a real host.
 static const char kFixtureAddress[] = "192.0.2.10";
+// The address a client supposedly reached us on, distinct from the configured one.
+static const char kFixturePeerAddress[] = "198.51.100.7";
 static const char kFixtureAppTitle[] = "Desktop";
 static const char kFixtureSecondAppTitle[] = "Second";
 static const char kFixtureRiKey[] = "00112233445566778899aabbccddeeff";

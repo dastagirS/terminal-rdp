@@ -80,7 +80,7 @@ static void test_server_info(server_t *server)
   check(strcmp(request.path, "/serverinfo") == 0, "serverinfo path is split from the query");
 
   char body[kBodyBytes];
-  int status = server_handle(server, &request, body, sizeof(body));
+  int status = server_handle(server, &request, kFixtureAddress, body, sizeof(body));
   check(status == kStatusOk, "serverinfo answers 200");
 
   char text[kTextBytes];
@@ -107,7 +107,7 @@ static void test_app_list(server_t *server)
   check(server_parse_request_line("GET /applist?uuid=f HTTP/1.1", &request), "applist parses");
 
   char body[kBodyBytes];
-  check(server_handle(server, &request, body, sizeof(body)) == kStatusOk, "applist answers 200");
+  check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == kStatusOk, "applist answers 200");
 
   // The same scan the client performs in sunshine_apps.
   char expected_id[64];
@@ -140,7 +140,7 @@ static void test_launch_and_cancel(server_t *server)
   check(server_parse_request_line(line, &request), "launch request line parses");
 
   char body[kBodyBytes];
-  check(server_handle(server, &request, body, sizeof(body)) == kStatusOk, "launch answers 200");
+  check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == kStatusOk, "launch answers 200");
   check(server->state == SERVER_STATE_STREAMING, "launch moves the server to streaming");
   check(server->running_app_id == kFixtureAppId, "launch records the running app");
   check(server->width == kFixtureWidth && server->height == kFixtureHeight &&
@@ -160,9 +160,52 @@ static void test_launch_and_cancel(server_t *server)
   // running app while the session is live.
   server_request_t info;
   check(server_parse_request_line("GET /serverinfo HTTP/1.1", &info), "serverinfo parses");
-  check(server_handle(server, &info, body, sizeof(body)) == kStatusOk, "serverinfo answers 200");
+  check(server_handle(server, &info, kFixtureAddress, body, sizeof(body)) == kStatusOk, "serverinfo answers 200");
   check(xml_tag_text(body, "currentgame", 0, text, sizeof(text), NULL), "client finds currentgame");
   check(strcmp(text, kFixtureAppTitle) == 0, "serverinfo reports the running app");
+}
+
+// A host reachable on several addresses must answer with the one the client used,
+// otherwise the client is sent to an address that cannot work for it.
+static void test_advertised_address(server_t *server)
+{
+  make_server(server);
+  char mode[32];
+  snprintf(mode, sizeof(mode), "%dx%dx%d", kFixtureWidth, kFixtureHeight, kFixtureFps);
+  char line[kLineBytes];
+  check(format_launch_query(line, sizeof(line), "/launch", mode, kFixtureRiKey, kFixtureRiKeyId),
+        "launch line formats");
+  server_request_t request;
+  check(server_parse_request_line(line, &request), "launch parses");
+
+  char body[kBodyBytes];
+  char text[kTextBytes];
+  char expected[kTextBytes];
+
+  check(server_handle(server, &request, kFixturePeerAddress, body, sizeof(body)) == kStatusOk,
+        "launch answers 200 with a peer address");
+  snprintf(expected, sizeof(expected), "rtspenc://%s:%d", kFixturePeerAddress, kFixtureRtspPort);
+  check(xml_tag_text(body, "sessionUrl0", 0, text, sizeof(text), NULL), "session URL present");
+  check(strcmp(text, expected) == 0, "session URL uses the address the client reached");
+
+  server_request_t info;
+  check(server_parse_request_line("GET /serverinfo HTTP/1.1", &info), "serverinfo parses");
+  check(server_handle(server, &info, kFixturePeerAddress, body, sizeof(body)) == kStatusOk,
+        "serverinfo answers 200");
+  check(xml_tag_text(body, "LocalIP", 0, text, sizeof(text), NULL), "LocalIP present");
+  check(strcmp(text, kFixturePeerAddress) == 0, "LocalIP is the address the client reached");
+
+  // An unknown local address falls back to the configured one rather than emitting
+  // an empty or loopback address.
+  make_server(server);
+  check(format_launch_query(line, sizeof(line), "/launch", mode, kFixtureRiKey, kFixtureRiKeyId),
+        "launch line formats again");
+  check(server_parse_request_line(line, &request), "launch parses again");
+  check(server_handle(server, &request, "", body, sizeof(body)) == kStatusOk,
+        "launch answers 200 without a peer address");
+  snprintf(expected, sizeof(expected), "rtspenc://%s:%d", kFixtureAddress, kFixtureRtspPort);
+  check(xml_tag_text(body, "sessionUrl0", 0, text, sizeof(text), NULL), "session URL present");
+  check(strcmp(text, expected) == 0, "an empty local address falls back to the configured one");
 }
 
 static void test_resume(server_t *server)
@@ -177,7 +220,7 @@ static void test_resume(server_t *server)
   server_request_t request;
   check(server_parse_request_line(launch_line, &request), "first launch parses");
   char body[kBodyBytes];
-  check(server_handle(server, &request, body, sizeof(body)) == kStatusOk, "first launch succeeds");
+  check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == kStatusOk, "first launch succeeds");
 
   char first_session[64];
   check(xml_tag_text(body, "gamesession", 0, first_session, sizeof(first_session), NULL),
@@ -188,7 +231,7 @@ static void test_resume(server_t *server)
                             kFixtureRiKeyId),
         "resume line formats");
   check(server_parse_request_line(resume_line, &request), "resume parses");
-  check(server_handle(server, &request, body, sizeof(body)) == kStatusOk, "resume succeeds");
+  check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == kStatusOk, "resume succeeds");
   check(server->resumes == 1, "resume is counted separately from launch");
 
   char second_session[64];
@@ -213,14 +256,14 @@ static void test_rejections(server_t *server)
   char line[kLineBytes];
   check(format_request(line, sizeof(line), "/launch", query), "unknown app line formats");
   check(server_parse_request_line(line, &request), "unknown app request parses");
-  check(server_handle(server, &request, body, sizeof(body)) == SERVER_STATUS_BAD_REQUEST,
+  check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == SERVER_STATUS_BAD_REQUEST,
         "an unknown app is rejected");
   check(server->state == SERVER_STATE_IDLE, "a rejected launch leaves the server idle");
 
   snprintf(query, sizeof(query), "?appid=%s&mode=nonsense", expected_id);
   check(format_request(line, sizeof(line), "/launch", query), "bad mode line formats");
   check(server_parse_request_line(line, &request), "bad mode request parses");
-  check(server_handle(server, &request, body, sizeof(body)) == SERVER_STATUS_BAD_REQUEST,
+  check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == SERVER_STATUS_BAD_REQUEST,
         "a malformed mode is rejected");
 
   char bad_key_mode[32];
@@ -230,12 +273,12 @@ static void test_rejections(server_t *server)
                             kFixtureRiKeyId),
         "bad rikey line formats");
   check(server_parse_request_line(line, &request), "bad rikey request parses");
-  check(server_handle(server, &request, body, sizeof(body)) == SERVER_STATUS_BAD_REQUEST,
+  check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == SERVER_STATUS_BAD_REQUEST,
         "a malformed rikey is rejected");
   check(server->rejected == 3, "every rejection is counted");
 
   check(server_parse_request_line("GET /nonsense HTTP/1.1", &request), "unknown path parses");
-  check(server_handle(server, &request, body, sizeof(body)) == SERVER_STATUS_NOT_FOUND,
+  check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == SERVER_STATUS_NOT_FOUND,
         "an unknown endpoint answers 404");
   char text[16];
   check(xml_attribute(body, "status_code", text, sizeof(text)), "404 reply has status_code");
@@ -258,7 +301,7 @@ static void test_concurrent_session(server_t *server)
   snprintf(mode, sizeof(mode), "%dx%dx%d", kFixtureWidth, kFixtureHeight, kFixtureFps);
 
   check(server_parse_request_line("GET /cancel HTTP/1.1", &request), "idle cancel parses");
-  check(server_handle(server, &request, body, sizeof(body)) == kStatusOk,
+  check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == kStatusOk,
         "cancel on an idle server still succeeds");
   check(server->cancels == 0, "an idle cancel is not counted as a cancel");
 
@@ -267,17 +310,17 @@ static void test_concurrent_session(server_t *server)
                             kFixtureRiKeyId),
         "first app launch line formats");
   check(server_parse_request_line(launch_line, &request), "launch parses");
-  check(server_handle(server, &request, body, sizeof(body)) == kStatusOk, "first app launches");
+  check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == kStatusOk, "first app launches");
 
   snprintf(query, sizeof(query), "?appid=%d&mode=%s", kFixtureSecondAppId, mode);
   check(format_request(line, sizeof(line), "/launch", query), "second launch line formats");
   check(server_parse_request_line(line, &request), "second launch parses");
-  check(server_handle(server, &request, body, sizeof(body)) == SERVER_STATUS_BUSY,
+  check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == SERVER_STATUS_BUSY,
         "a second app is refused while one runs");
   check(server->running_app_id == kFixtureAppId, "the running app is unchanged");
 
   check(server_parse_request_line("GET /cancel HTTP/1.1", &request), "cancel after launch parses");
-  check(server_handle(server, &request, body, sizeof(body)) == kStatusOk, "cancel answers 200");
+  check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == kStatusOk, "cancel answers 200");
   check(server->state == SERVER_STATE_IDLE, "cancel returns the server to idle");
   check(server->cancels == 1, "cancel is counted");
 }
@@ -290,6 +333,7 @@ int main(void)
   test_server_info(&server);
   test_app_list(&server);
   test_launch_and_cancel(&server);
+  test_advertised_address(&server);
   test_resume(&server);
   test_rejections(&server);
   test_concurrent_session(&server);

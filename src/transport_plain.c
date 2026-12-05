@@ -5,6 +5,7 @@
 // and the serve command reaches it only through an explicit flag.
 
 #include <errno.h>
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <stdio.h>
@@ -26,12 +27,16 @@ typedef struct {
 
 typedef struct {
   int fd;
+  // The local address the client reached us on, filled in at accept time.
+  char local_address[INET_ADDRSTRLEN];
 } plain_connection_t;
 
 static transport_accept_result_t plain_accept(void *implementation, byte_stream_t *stream,
                                               void **connection, char *error, size_t error_size);
 
 static int plain_native_fd(void *implementation);
+
+static const char *plain_local_address(void *implementation, void *connection);
 
 static void plain_close_connection(void *implementation, void *connection);
 
@@ -107,6 +112,7 @@ bool plain_transport_open(const transport_config_t *config, transport_backend_t 
   log_warn("transport: port %u is unencrypted; for loopback testing only", config->port);
   backend->accept = plain_accept;
   backend->native_fd = plain_native_fd;
+  backend->local_address = plain_local_address;
   backend->close_connection = plain_close_connection;
   backend->destroy = plain_destroy;
   backend->implementation = listener;
@@ -134,6 +140,17 @@ static transport_accept_result_t plain_accept(void *implementation, byte_stream_
   }
   plain->fd = fd;
 
+  // getsockname on the accepted socket reports the address the client dialed,
+  // which is the address it can reach again for the rest of the session.
+  struct sockaddr_in local;
+  socklen_t local_length = sizeof(local);
+  if (getsockname(fd, (struct sockaddr *)&local, &local_length) == 0) {
+    if (inet_ntop(AF_INET, &local.sin_addr, plain->local_address,
+                  sizeof(plain->local_address)) == NULL) {
+      plain->local_address[0] = '\0';
+    }
+  }
+
   stream->read = stream_read;
   stream->write = stream_write;
   stream->context = plain;
@@ -145,6 +162,13 @@ static int plain_native_fd(void *implementation)
 {
   plain_listener_t *listener = implementation;
   return listener->listen_fd;
+}
+
+static const char *plain_local_address(void *implementation, void *connection)
+{
+  (void)implementation;
+  const plain_connection_t *plain = connection;
+  return plain == NULL ? "" : plain->local_address;
 }
 
 static void plain_close_connection(void *implementation, void *connection)

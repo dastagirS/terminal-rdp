@@ -36,6 +36,11 @@ int transport_native_fd(transport_t *transport);
 transport_accept_result_t transport_accept_ready(transport_t *transport, byte_stream_t *stream,
                                                 void **connection, char *error, size_t error_size);
 
+// The address the peer reached this listener on, which is the address it must dial
+// back for the rest of the session. On a host with both a LAN and a Tailscale
+// address, this is the only way to know which one the client used.
+const char *transport_local_address(transport_t *transport, void *connection);
+
 void transport_connection_close(transport_t *transport, void *connection);
 
 void transport_destroy(transport_t *transport);
@@ -46,6 +51,7 @@ typedef struct {
   transport_accept_result_t (*accept)(void *implementation, byte_stream_t *stream,
                                       void **connection, char *error, size_t error_size);
   int (*native_fd)(void *implementation);
+  const char *(*local_address)(void *implementation, void *connection);
   void (*close_connection)(void *implementation, void *connection);
   void (*destroy)(void *implementation);
   void *implementation;

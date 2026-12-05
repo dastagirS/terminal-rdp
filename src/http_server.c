@@ -65,6 +65,7 @@ static bool wants_keep_alive(const char *request)
 }
 
 http_server_result_t http_server_handle_one(server_t *server, const byte_stream_t *stream,
+                                            const char *local_address,
                                             char *error, size_t error_size)
 {
   char request_buffer[kMaxRequestBytes];
@@ -97,7 +98,7 @@ http_server_result_t http_server_handle_one(server_t *server, const byte_stream_
   }
 
   char body[kMaxResponseBytes];
-  int status = server_handle(server, &request, body, sizeof(body));
+  int status = server_handle(server, &request, local_address, body, sizeof(body));
   size_t body_length = strlen(body);
 
   char header[256];

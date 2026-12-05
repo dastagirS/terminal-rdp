@@ -43,6 +43,14 @@ transport_accept_result_t transport_accept_ready(transport_t *transport, byte_st
                                    error_size);
 }
 
+const char *transport_local_address(transport_t *transport, void *connection)
+{
+  if (transport == NULL || transport->backend.local_address == NULL || connection == NULL) {
+    return "";
+  }
+  return transport->backend.local_address(transport->backend.implementation, connection);
+}
+
 void transport_connection_close(transport_t *transport, void *connection)
 {
   transport->backend.close_connection(transport->backend.implementation, connection);

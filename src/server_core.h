@@ -83,6 +83,9 @@ bool server_parse_request_line(const char *line, server_request_t *request);
 
 // Answers one request. Returns the HTTP status and fills body on success. A body
 // is always produced for the statuses this layer returns.
-int server_handle(server_t *server, const server_request_t *request, char *body, size_t body_size);
+// local_address is the address the client reached this server on, and is what the
+// session URL points back at. It may be empty, in which case config.address is used.
+int server_handle(server_t *server, const server_request_t *request, const char *local_address,
+                  char *body, size_t body_size);
 
 #endif

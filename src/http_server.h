@@ -25,6 +25,7 @@ typedef enum {
 // CLOSE when the peer asked for no keep-alive, which is the usual case for the
 // Moonlight control requests.
 http_server_result_t http_server_handle_one(server_t *server, const byte_stream_t *stream,
+                                            const char *local_address,
                                             char *error, size_t error_size);
 
 #endif

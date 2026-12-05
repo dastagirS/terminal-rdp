@@ -96,7 +96,7 @@ static void test_basic_get(server_t *server)
 
   byte_stream_t stream = {memory_read, memory_write, &memory};
   char error[256];
-  http_server_result_t result = http_server_handle_one(server, &stream, error, sizeof(error));
+  http_server_result_t result = http_server_handle_one(server, &stream, kFixtureAddress, error, sizeof(error));
 
   check(result == HTTP_SERVER_CLOSE, "a request without keep-alive closes the connection");
   check(strncmp(memory.outgoing, "HTTP/1.1 200 OK\r\n", 17) == 0, "status line is 200 OK");
@@ -117,7 +117,7 @@ static void test_keep_alive(server_t *server)
 
   byte_stream_t stream = {memory_read, memory_write, &memory};
   char error[256];
-  http_server_result_t result = http_server_handle_one(server, &stream, error, sizeof(error));
+  http_server_result_t result = http_server_handle_one(server, &stream, kFixtureAddress, error, sizeof(error));
 
   check(result == HTTP_SERVER_KEEP_ALIVE, "keep-alive is honoured");
   check(strstr(memory.outgoing, "Connection: keep-alive") != NULL, "reply says keep-alive");
@@ -139,7 +139,7 @@ static void test_launch(server_t *server)
 
   byte_stream_t stream = {memory_read, memory_write, &memory};
   char error[256];
-  check(http_server_handle_one(server, &stream, error, sizeof(error)) == HTTP_SERVER_CLOSE,
+  check(http_server_handle_one(server, &stream, kFixtureAddress, error, sizeof(error)) == HTTP_SERVER_CLOSE,
         "launch answers and closes");
   check(strstr(memory.outgoing, "HTTP/1.1 200 OK") != NULL, "launch is 200");
   char expected[128];
@@ -168,7 +168,7 @@ static void test_malformed(server_t *server)
 
   byte_stream_t stream = {memory_read, memory_write, &memory};
   char error[256];
-  http_server_result_t result = http_server_handle_one(server, &stream, error, sizeof(error));
+  http_server_result_t result = http_server_handle_one(server, &stream, kFixtureAddress, error, sizeof(error));
   check(result == HTTP_SERVER_CLOSE, "a malformed request closes the connection");
   check(strncmp(memory.outgoing, "HTTP/1.1 400 Bad Request", 24) == 0, "malformed request answers 400");
 }
@@ -183,7 +183,7 @@ static void test_unknown_path(server_t *server)
 
   byte_stream_t stream = {memory_read, memory_write, &memory};
   char error[256];
-  http_server_handle_one(server, &stream, error, sizeof(error));
+  http_server_handle_one(server, &stream, kFixtureAddress, error, sizeof(error));
   check(strncmp(memory.outgoing, "HTTP/1.1 404 Not Found", 22) == 0, "unknown path answers 404");
 }
 
@@ -197,7 +197,7 @@ static void test_write_failure(server_t *server)
 
   byte_stream_t stream = {memory_read, failing_write, &memory};
   char error[256];
-  http_server_result_t result = http_server_handle_one(server, &stream, error, sizeof(error));
+  http_server_result_t result = http_server_handle_one(server, &stream, kFixtureAddress, error, sizeof(error));
   check(result == HTTP_SERVER_ERROR, "a failed write is reported, not ignored");
   check(error[0] != '\0', "the failure carries a reason");
 }
@@ -211,7 +211,7 @@ static void test_empty_connection(server_t *server)
 
   byte_stream_t stream = {memory_read, memory_write, &memory};
   char error[256];
-  check(http_server_handle_one(server, &stream, error, sizeof(error)) == HTTP_SERVER_ERROR,
+  check(http_server_handle_one(server, &stream, kFixtureAddress, error, sizeof(error)) == HTTP_SERVER_ERROR,
         "a peer that sends nothing is an error");
 }
 

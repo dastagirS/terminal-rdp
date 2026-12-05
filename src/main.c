@@ -641,7 +641,8 @@ static int command_serve(char *error, size_t error_size)
         log_warn("accept: %s", error);
         continue;
       }
-      if (http_server_handle_one(&server, &stream, error, error_size) == HTTP_SERVER_ERROR) {
+      if (http_server_handle_one(&server, &stream, transport_local_address(listeners[index].transport, connection),
+                                 error, error_size) == HTTP_SERVER_ERROR) {
         log_warn("request failed: %s", error);
       }
       transport_connection_close(listeners[index].transport, connection);
