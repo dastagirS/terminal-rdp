@@ -10,6 +10,8 @@
 
 #include "http_server.h"
 #include "log.h"
+#include "control_stream.h"
+#include "rtsp_server.h"
 #include "server_core.h"
 #include "server_identity.h"
 #include "transport.h"
@@ -24,14 +26,23 @@
 #include "sunshine.h"
 #endif
 
+// The Moonlight protocol version this server speaks. 7.1.431 is the single-PLAY
+// handshake with a 13-channel control stream and an 8-byte video frame header.
+static const char kServeAppVersion[] = "7.1.431.-1";
+
 // Ports Sunshine uses, so clients need no configuration.
 static const unsigned short kServeHttpPort = 47989;
 static const unsigned short kServeHttpsPort = 47984;
 static const unsigned short kServeRtspPort = 48010;
 static const int kServeDesktopAppId = 881448767;
+// The client binds these same numbers locally, so the server must use them too.
+static const unsigned short kServeVideoPort = 47998;
+static const unsigned short kServeAudioPort = 48000;
+static const unsigned short kServeControlPort = 47999;
 
 static volatile sig_atomic_t g_serve_interrupted;
 static bool g_serve_plain_http;
+static bool g_control_peer_seen;
 
 static void handle_serve_signal(int signal_number)
 {
@@ -568,11 +579,17 @@ static int command_serve(char *error, size_t error_size)
   server_config_t config;
   memset(&config, 0, sizeof(config));
   gethostname(config.hostname, sizeof(config.hostname) - 1);
-  snprintf(config.version, sizeof(config.version), "%s", terminal_rdp_id());
+  // The client parses this with strtol and chooses its handshake from the result, so
+  // it has to be a Moonlight-compatible quad rather than our own version string. Our
+  // identity travels in GfeVersion instead.
+  snprintf(config.version, sizeof(config.version), "%s", kServeAppVersion);
   snprintf(config.address, sizeof(config.address), "127.0.0.1");
   config.http_port = kServeHttpPort;
   config.https_port = kServeHttpsPort;
   config.rtsp_port = kServeRtspPort;
+  // RTSP message encryption (rtspenc://) is not implemented, so the session URL
+  // advertises rtsp:// and the client sends plain RTSP messages.
+  config.rtsp_plain = true;
   config.codec_mode_support = 3;  // H.264 | HEVC
 
   server_t server;
@@ -608,29 +625,90 @@ static int command_serve(char *error, size_t error_size)
              identity.certificate_path);
   }
 
+  rtsp_server_config_t rtsp_config;
+  memset(&rtsp_config, 0, sizeof(rtsp_config));
+  rtsp_config.port = config.rtsp_port;
+  rtsp_config.width = 1280;
+  rtsp_config.height = 720;
+  rtsp_config.fps = 60;
+  rtsp_config.video_port = kServeVideoPort;
+  rtsp_config.audio_port = kServeAudioPort;
+  rtsp_config.control_port = kServeControlPort;
+  rtsp_server_t *rtsp = rtsp_server_create(&rtsp_config, error, error_size);
+  if (rtsp == NULL) {
+    transport_destroy(secure);
+    transport_destroy(plain);
+    return fail(error);
+  }
+
+  // The client aborts the session if it cannot open the control channel, so this
+  // listener has to exist before any client connects, not when one does.
+  control_stream_config_t control_config;
+  memset(&control_config, 0, sizeof(control_config));
+  control_config.port = kServeControlPort;
+  control_stream_t *control = control_stream_create(&control_config, error, error_size);
+  if (control == NULL) {
+    rtsp_server_destroy(rtsp);
+    transport_destroy(secure);
+    transport_destroy(plain);
+    return fail(error);
+  }
+
   struct {
     transport_t *transport;
     int fd;
-  } listeners[2] = {{plain, transport_native_fd(plain)}, {secure, transport_native_fd(secure)}};
+    bool is_rtsp;
+  } listeners[3] = {{plain, transport_native_fd(plain), false},
+                    {secure, transport_native_fd(secure), false},
+                    {NULL, rtsp_server_native_fd(rtsp), true}};
 
   while (!g_serve_interrupted) {
     fd_set readable;
     FD_ZERO(&readable);
     int highest = -1;
-    for (size_t index = 0; index < 2; index++) {
+    for (size_t index = 0; index < 3; index++) {
       FD_SET(listeners[index].fd, &readable);
       if (listeners[index].fd > highest) {
         highest = listeners[index].fd;
       }
     }
-    struct timeval timeout = {1, 0};
+    struct timeval timeout = {0, 20000};
     int ready = select(highest + 1, &readable, NULL, NULL, &timeout);
+
+    // ENet owns its own socket, so it is serviced every pass rather than through
+    // select. A short wait keeps this loop responsive to RTSP and HTTP at the same
+    // time as the control channel's keepalives.
+    control_stream_service(control, 0);
+
+    // A client that disappears without /cancel would otherwise keep receiving frames.
+    // The control channel only comes up after PLAY, so a peer is required to have been
+    // seen once: otherwise the first pass would stop the video it just started.
+    if (control_stream_has_peer(control)) {
+      g_control_peer_seen = true;
+    }
+    if (rtsp_server_streaming(rtsp) && g_control_peer_seen && !control_stream_has_peer(control)) {
+      log_info("rtsp: control channel is gone, stopping video");
+      rtsp_server_stop_session(rtsp);
+      g_control_peer_seen = false;
+    }
+    if (server.state != SERVER_STATE_STREAMING && rtsp_server_streaming(rtsp)) {
+      log_info("rtsp: the session ended, stopping video");
+      rtsp_server_stop_session(rtsp);
+    }
+
     if (ready <= 0) {
       continue;
     }
 
-    for (size_t index = 0; index < 2; index++) {
+    for (size_t index = 0; index < 3; index++) {
       if (!FD_ISSET(listeners[index].fd, &readable)) {
+        continue;
+      }
+      if (listeners[index].is_rtsp) {
+        char rtsp_error[256];
+        if (rtsp_server_service(rtsp, rtsp_error, sizeof(rtsp_error)) < 0) {
+          log_warn("rtsp: %s", rtsp_error);
+        }
         continue;
       }
       byte_stream_t stream;
@@ -649,10 +727,13 @@ static int command_serve(char *error, size_t error_size)
     }
   }
 
+  uint64_t sessions = rtsp_server_sessions(rtsp);
+  rtsp_server_destroy(rtsp);
   transport_destroy(secure);
   transport_destroy(plain);
-  log_info("serve stopped after %llu launches, %llu cancels, %llu rejected",
-           server.launches, server.cancels, server.rejected);
+  control_stream_destroy(control);
+  log_info("serve stopped after %llu launches, %llu cancels, %llu rejected, %llu sessions",
+           server.launches, server.cancels, server.rejected, (unsigned long long)sessions);
   return 0;
 }
 
@@ -678,6 +759,21 @@ int main(int argc, char **argv)
   if (parse_log_flags(&argc, argv, &trace) != 0) {
     return 1;
   }
+#ifndef TERMINAL_RDP_SERVE_ONLY
+  // Client commands accept --plain-http too, so a test server can be exercised
+  // without TLS on platforms that have no TLS server. It is consumed here because the
+  // per-command parsers reject flags they do not know.
+  for (int index = 2; index < argc; index++) {
+    if (strcmp(argv[index], "--plain-http") == 0 && strcmp(command, "serve") != 0) {
+      sunshine_set_plain_http(true);
+      for (int shift = index; shift + 1 < argc; shift++) {
+        argv[shift] = argv[shift + 1];
+      }
+      argc--;
+      index--;
+    }
+  }
+#endif
   log_info("terminal-rdp %s", command);
 
 #ifndef TERMINAL_RDP_SERVE_ONLY

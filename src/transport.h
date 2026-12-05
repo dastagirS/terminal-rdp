@@ -17,6 +17,8 @@ typedef struct {
   bool plain;
   const char *certificate_path;
   const char *key_path;
+  // RTSP is plain TCP by protocol, so its listener must not warn about that.
+  bool quiet_plain_warning;
 } transport_config_t;
 
 typedef enum {
@@ -41,6 +43,12 @@ transport_accept_result_t transport_accept_ready(transport_t *transport, byte_st
 // address, this is the only way to know which one the client used.
 const char *transport_local_address(transport_t *transport, void *connection);
 
+// The peer that opened the connection: its address, and the socket for socket options
+// such as a receive timeout.
+const char *transport_peer_address(transport_t *transport, void *connection);
+
+int transport_connection_fd(transport_t *transport, void *connection);
+
 void transport_connection_close(transport_t *transport, void *connection);
 
 void transport_destroy(transport_t *transport);
@@ -52,6 +60,8 @@ typedef struct {
                                       void **connection, char *error, size_t error_size);
   int (*native_fd)(void *implementation);
   const char *(*local_address)(void *implementation, void *connection);
+  const char *(*peer_address)(void *implementation, void *connection);
+  int (*connection_fd)(void *implementation, void *connection);
   void (*close_connection)(void *implementation, void *connection);
   void (*destroy)(void *implementation);
   void *implementation;

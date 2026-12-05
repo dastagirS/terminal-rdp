@@ -25,7 +25,10 @@ VENDOR_DEFINES := -DHAS_FCNTL=1 -DHAS_IOCTL=1 -DHAS_POLL=1 -DHAS_GETADDRINFO=1 \
                   -DHAS_MSGHDR_FLAGS=1 -DHAS_SOCKLEN_T=1
 # Only Limelight.h is needed here. The full vendor include set is for the vendor
 # build: enet/include/enet contains its own time.h, which would shadow <time.h>.
-OUR_INCLUDES := -I$(VENDOR)/src
+# enet's headers live one level up from src, so <enet/enet.h> resolves without putting
+# enet's own time.h in front of the system header.
+ENET_INCLUDES := -I$(VENDOR)/enet/include
+OUR_INCLUDES := -I$(VENDOR)/src $(ENET_INCLUDES)
 # enet/include/enet is deliberately absent: it holds enet's own time.h, which
 # would shadow <time.h> for every file that includes it.
 VENDOR_INCLUDES := -I$(VENDOR)/src -I$(VENDOR)/nanors -I$(VENDOR)/nanors/deps/obl \
@@ -37,7 +40,8 @@ VENDOR_CFLAGS := -std=gnu11 -O2 -w -D_DARWIN_C_SOURCE $(VENDOR_DEFINES) $(VENDOR
 # CommonCrypto, so Linux builds the serve half only.
 SERVE_SOURCES := src/main.c src/log.c src/memory.c src/version.c src/server_core.c \
                  src/server_identity.c src/http_server.c src/transport.c src/transport_plain.c \
-                 src/transport_openssl.c
+                 src/transport_openssl.c src/paths.c src/rtsp.c src/rtsp_server.c src/video_packet.c \
+                 src/video_sender.c src/test_pattern.c src/control_stream.c
 CLIENT_SOURCES := src/http.c src/moonlight_import.c src/sunshine.c src/platform_crypto_apple.c \
                   src/stream.c src/decoder.c src/presenter.c src/terminal_input.c
 
@@ -103,39 +107,44 @@ DECODER_LIBS := -framework VideoToolbox -framework CoreMedia -framework CoreVide
 ifeq ($(PLATFORM),Linux)
 # The client suites need VideoToolbox and CommonCrypto, so Linux runs the protocol
 # suites only.
-test: tests/server_core tests/http_server
+test: tests/server_core tests/http_server tests/video_packet
 	./tests/server_core
 	./tests/http_server
+	./tests/video_packet
 else
 test: tests/crypto_vectors tests/decode_roundtrip tests/terminal_input_keys tests/server_core \
-      tests/http_server
+      tests/http_server tests/video_packet
 	./tests/crypto_vectors
 	./tests/decode_roundtrip
 	./tests/terminal_input_keys
 	./tests/server_core
 	./tests/http_server
+	./tests/video_packet
 endif
 
 tests/crypto_vectors: tests/crypto_vectors.c src/platform_crypto_apple.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -o $@ $^ -framework Security
 
-tests/decode_roundtrip: tests/decode_roundtrip.c src/decoder.c src/log.c
+tests/decode_roundtrip: tests/decode_roundtrip.c src/decoder.c src/log.c src/paths.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $^ $(DECODER_LIBS)
 
-tests/terminal_input_keys: tests/terminal_input_keys.c src/terminal_input.c src/log.c
+tests/terminal_input_keys: tests/terminal_input_keys.c src/terminal_input.c src/log.c src/paths.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $^
 
 # The server tests parse their own replies with the client's helpers, so http.c
 # (and libcurl) is linked in on purpose.
-tests/server_core: tests/server_core.c tests/fixtures.h src/server_core.c src/http.c src/log.c
+tests/server_core: tests/server_core.c tests/fixtures.h src/server_core.c src/http.c src/log.c src/paths.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^) $(TEST_LIBS)
 
-tests/http_server: tests/http_server.c tests/fixtures.h src/http_server.c src/server_core.c src/log.c
+tests/http_server: tests/http_server.c tests/fixtures.h src/http_server.c src/server_core.c src/log.c src/paths.c
+	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^)
+
+tests/video_packet: tests/video_packet.c src/video_packet.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^)
 
 clean:
 	rm -rf build terminal-rdp tests/crypto_vectors tests/decode_roundtrip tests/terminal_input_keys \
-	       tests/server_core tests/http_server
+	       tests/server_core tests/http_server tests/video_packet
 
 .PHONY: clean test
 

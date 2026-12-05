@@ -51,6 +51,22 @@ const char *transport_local_address(transport_t *transport, void *connection)
   return transport->backend.local_address(transport->backend.implementation, connection);
 }
 
+const char *transport_peer_address(transport_t *transport, void *connection)
+{
+  if (transport == NULL || transport->backend.peer_address == NULL || connection == NULL) {
+    return "";
+  }
+  return transport->backend.peer_address(transport->backend.implementation, connection);
+}
+
+int transport_connection_fd(transport_t *transport, void *connection)
+{
+  if (transport == NULL || transport->backend.connection_fd == NULL || connection == NULL) {
+    return -1;
+  }
+  return transport->backend.connection_fd(transport->backend.implementation, connection);
+}
+
 void transport_connection_close(transport_t *transport, void *connection)
 {
   transport->backend.close_connection(transport->backend.implementation, connection);

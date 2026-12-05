@@ -27,8 +27,10 @@ typedef struct {
 
 typedef struct {
   int fd;
-  // The local address the client reached us on, filled in at accept time.
+  // The local address the client reached us on, and the client's own address, both
+  // captured at accept time.
   char local_address[INET_ADDRSTRLEN];
+  char peer_address[INET_ADDRSTRLEN];
 } plain_connection_t;
 
 static transport_accept_result_t plain_accept(void *implementation, byte_stream_t *stream,
@@ -37,6 +39,10 @@ static transport_accept_result_t plain_accept(void *implementation, byte_stream_
 static int plain_native_fd(void *implementation);
 
 static const char *plain_local_address(void *implementation, void *connection);
+
+static const char *plain_peer_address(void *implementation, void *connection);
+
+static int plain_connection_fd(void *implementation, void *connection);
 
 static void plain_close_connection(void *implementation, void *connection);
 
@@ -109,10 +115,14 @@ bool plain_transport_open(const transport_config_t *config, transport_backend_t 
     return false;
   }
 
-  log_warn("transport: port %u is unencrypted; for loopback testing only", config->port);
+  if (!config->quiet_plain_warning) {
+    log_warn("transport: port %u is unencrypted; for loopback testing only", config->port);
+  }
   backend->accept = plain_accept;
   backend->native_fd = plain_native_fd;
   backend->local_address = plain_local_address;
+  backend->peer_address = plain_peer_address;
+  backend->connection_fd = plain_connection_fd;
   backend->close_connection = plain_close_connection;
   backend->destroy = plain_destroy;
   backend->implementation = listener;
@@ -151,6 +161,15 @@ static transport_accept_result_t plain_accept(void *implementation, byte_stream_
     }
   }
 
+  struct sockaddr_in peer;
+  socklen_t peer_length = sizeof(peer);
+  if (getpeername(fd, (struct sockaddr *)&peer, &peer_length) == 0) {
+    if (inet_ntop(AF_INET, &peer.sin_addr, plain->peer_address, sizeof(plain->peer_address)) ==
+        NULL) {
+      plain->peer_address[0] = '\0';
+    }
+  }
+
   stream->read = stream_read;
   stream->write = stream_write;
   stream->context = plain;
@@ -169,6 +188,20 @@ static const char *plain_local_address(void *implementation, void *connection)
   (void)implementation;
   const plain_connection_t *plain = connection;
   return plain == NULL ? "" : plain->local_address;
+}
+
+static const char *plain_peer_address(void *implementation, void *connection)
+{
+  (void)implementation;
+  const plain_connection_t *plain = connection;
+  return plain == NULL ? "" : plain->peer_address;
+}
+
+static int plain_connection_fd(void *implementation, void *connection)
+{
+  (void)implementation;
+  const plain_connection_t *plain = connection;
+  return plain == NULL ? -1 : plain->fd;
 }
 
 static void plain_close_connection(void *implementation, void *connection)

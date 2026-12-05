@@ -344,9 +344,10 @@ static int start_session(server_t *server, const server_request_t *request,
   snprintf(body, body_size,
            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
            "<root status_code=\"200\">\n"
-           "<sessionUrl0>rtspenc://%s:%u</sessionUrl0>\n"
+           "<sessionUrl0>%s://%s:%u</sessionUrl0>\n"
            "<gamesession>%s</gamesession>\n"
            "</root>\n",
+           server->config.rtsp_plain ? "rtsp" : "rtspenc",
            advertised_address(server, local_address), server->config.rtsp_port,
            server->session_id);
   return SERVER_STATUS_OK;

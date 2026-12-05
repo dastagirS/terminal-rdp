@@ -57,6 +57,13 @@ static bool check_reply(const char *body, const char *what, char *error, size_t 
   return false;
 }
 
+static bool g_plain_http;
+
+void sunshine_set_plain_http(bool plain)
+{
+  g_plain_http = plain;
+}
+
 static bool https_request(const identity_t *identity, const host_entry_t *host, unsigned short https_port,
                           const char *path, const char *query, long timeout_seconds,
                           http_response_t *response, char *error, size_t error_size)
@@ -64,10 +71,12 @@ static bool https_request(const identity_t *identity, const host_entry_t *host, 
   char url[SESSION_URL_MAX];
   // An over-long query is reported rather than silently truncated, because a
   // truncated launch request looks like a host-side rejection.
+  const char *scheme = g_plain_http ? "http" : "https";
   int written = query[0] != '\0'
-                    ? snprintf(url, sizeof(url), "https://%s:%u/%s?%s", host->address, https_port,
-                               path, query)
-                    : snprintf(url, sizeof(url), "https://%s:%u/%s", host->address, https_port, path);
+                    ? snprintf(url, sizeof(url), "%s://%s:%u/%s?%s", scheme, host->address,
+                               https_port, path, query)
+                    : snprintf(url, sizeof(url), "%s://%s:%u/%s", scheme, host->address, https_port,
+                               path);
   if (written < 0 || (size_t)written >= sizeof(url)) {
     snprintf(error, error_size, "%s query is too long", path);
     return false;
@@ -77,7 +86,8 @@ static bool https_request(const identity_t *identity, const host_entry_t *host, 
       .url = url,
       .client_cert_path = identity->identity_cert_path,
       .client_key_path = identity->identity_key_path,
-      .pinned_cert_path = host->server_cert_path,
+      // A plain test host has no certificate to pin.
+      .pinned_cert_path = g_plain_http ? NULL : host->server_cert_path,
       .timeout_seconds = timeout_seconds,
   };
   return http_get(&request, response, error, error_size);

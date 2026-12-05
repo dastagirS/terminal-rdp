@@ -41,6 +41,10 @@ typedef struct {
 
 // Reads the plain-HTTP /serverinfo, which is how the HTTPS port is discovered
 // (Sunshine doesn't use a fixed port for it).
+// Testing affordance, mirroring serve --plain-http: talk to the control endpoints
+// over plain HTTP with no pinned certificate. Real hosts are always HTTPS.
+void sunshine_set_plain_http(bool plain);
+
 bool sunshine_server_info(const identity_t *identity, const host_entry_t *host, server_info_t *info,
                           char *error, size_t error_size);
 

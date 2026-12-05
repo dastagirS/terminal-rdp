@@ -8,6 +8,7 @@
 #include "server_identity.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,7 @@
 #include <unistd.h>
 
 #include "log.h"
+#include "paths.h"
 
 static const int kKeyBits = 2048;
 static const int kDaysValid = 3650;
@@ -33,11 +35,7 @@ static bool build_config_directory(char *out, size_t out_size, char *error, size
     snprintf(error, error_size, "config directory path is too long");
     return false;
   }
-  if (mkdir(out, 0700) != 0 && errno != EEXIST) {
-    snprintf(error, error_size, "cannot create %s: %s", out, strerror(errno));
-    return false;
-  }
-  return true;
+  return paths_make_directories(out, error, error_size);
 }
 
 static bool file_exists(const char *path)
@@ -47,7 +45,8 @@ static bool file_exists(const char *path)
 }
 
 // Runs a command without a shell, so paths containing spaces or quotes cannot turn
-// into extra arguments.
+// into extra arguments. Standard error is discarded: openssl req prints progress
+// dots, which would land in the middle of the serve startup banner.
 static bool run_command(char *const argv[], char *error, size_t error_size)
 {
   pid_t child = fork();
@@ -56,6 +55,11 @@ static bool run_command(char *const argv[], char *error, size_t error_size)
     return false;
   }
   if (child == 0) {
+    int dev_null = open("/dev/null", O_WRONLY);
+    if (dev_null >= 0) {
+      dup2(dev_null, STDERR_FILENO);
+      close(dev_null);
+    }
     execvp(argv[0], argv);
     _exit(127);
   }
@@ -89,6 +93,7 @@ static bool generate_certificate(const server_identity_t *identity, char *error,
       "-keyout", (char *)identity->key_path,
       "-out", (char *)identity->certificate_path,
       "-days", days, "-subj", subject, NULL};
+
   if (!run_command(request, error, error_size)) {
     return false;
   }

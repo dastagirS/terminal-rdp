@@ -33,8 +33,10 @@ typedef struct {
 
 typedef struct {
   int fd;
-  // The local address the client reached us on, filled in at accept time.
+  // The local address the client reached us on, and the client's own address, both
+  // captured at accept time.
   char local_address[INET_ADDRSTRLEN];
+  char peer_address[INET_ADDRSTRLEN];
   SSL *session;
 } tls_connection_t;
 
@@ -44,6 +46,10 @@ static transport_accept_result_t tls_accept(void *implementation, byte_stream_t 
 static int tls_native_fd(void *implementation);
 
 static const char *tls_local_address(void *implementation, void *connection);
+
+static const char *tls_peer_address(void *implementation, void *connection);
+
+static int tls_connection_fd(void *implementation, void *connection);
 
 static void tls_close_connection(void *implementation, void *connection);
 
@@ -159,6 +165,8 @@ bool tls_transport_open(const transport_config_t *config, transport_backend_t *b
   backend->accept = tls_accept;
   backend->native_fd = tls_native_fd;
   backend->local_address = tls_local_address;
+  backend->peer_address = tls_peer_address;
+  backend->connection_fd = tls_connection_fd;
   backend->close_connection = tls_close_connection;
   backend->destroy = tls_destroy;
   backend->implementation = listener;
@@ -194,6 +202,15 @@ static transport_accept_result_t tls_accept(void *implementation, byte_stream_t 
     if (inet_ntop(AF_INET, &local.sin_addr, session->local_address,
                   sizeof(session->local_address)) == NULL) {
       session->local_address[0] = '\0';
+    }
+  }
+
+  struct sockaddr_in peer;
+  socklen_t peer_length = sizeof(peer);
+  if (getpeername(fd, (struct sockaddr *)&peer, &peer_length) == 0) {
+    if (inet_ntop(AF_INET, &peer.sin_addr, session->peer_address, sizeof(session->peer_address)) ==
+        NULL) {
+      session->peer_address[0] = '\0';
     }
   }
 
@@ -235,6 +252,20 @@ static const char *tls_local_address(void *implementation, void *connection)
   (void)implementation;
   const tls_connection_t *session = connection;
   return session == NULL ? "" : session->local_address;
+}
+
+static const char *tls_peer_address(void *implementation, void *connection)
+{
+  (void)implementation;
+  const tls_connection_t *session = connection;
+  return session == NULL ? "" : session->peer_address;
+}
+
+static int tls_connection_fd(void *implementation, void *connection)
+{
+  (void)implementation;
+  const tls_connection_t *session = connection;
+  return session == NULL ? -1 : session->fd;
 }
 
 static void tls_close_connection(void *implementation, void *connection)

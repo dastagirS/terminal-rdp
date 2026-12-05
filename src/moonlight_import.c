@@ -1,4 +1,5 @@
 #include "moonlight_import.h"
+#include "paths.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <fcntl.h>
@@ -125,14 +126,6 @@ static bool preference_to_file(const char *key, const char *path, mode_t mode)
   return ok;
 }
 
-static bool make_directory(const char *path, mode_t mode)
-{
-  if (mkdir(path, mode) == 0) {
-    return true;
-  }
-  struct stat info;
-  return stat(path, &info) == 0 && S_ISDIR(info.st_mode);
-}
 
 bool identity_import(identity_t *identity, char *error, size_t error_size)
 {
@@ -145,8 +138,9 @@ bool identity_import(identity_t *identity, char *error, size_t error_size)
   snprintf(identity->config_dir, sizeof(identity->config_dir), "%s/.config/terminal-rdp", home);
   char cert_dir[PATH_MAX];
   snprintf(cert_dir, sizeof(cert_dir), "%s/certs", identity->config_dir);
-  if (!make_directory(identity->config_dir, 0700) || !make_directory(cert_dir, 0700)) {
-    snprintf(error, error_size, "can't create %s", identity->config_dir);
+  // Both levels, because a fresh HOME has no .config at all.
+  if (!paths_make_directories(identity->config_dir, error, error_size) ||
+      !paths_make_directories(cert_dir, error, error_size)) {
     return false;
   }
 

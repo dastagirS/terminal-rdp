@@ -38,6 +38,9 @@ typedef struct {
   unsigned short http_port;
   unsigned short https_port;
   unsigned short rtsp_port;
+  // True when the RTSP listener is unencrypted, which the session URL has to say so
+  // the client connects the same way.
+  bool rtsp_plain;
   // Mode advertised when a launch request omits one.
   int width;
   int height;
