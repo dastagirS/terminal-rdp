@@ -14,6 +14,10 @@ typedef struct {
   int height;
   int fps;
 
+  bool capture_screen;
+  const char *encoder_name;
+  unsigned bitrate_kbps;
+
   unsigned short video_port;
   unsigned short audio_port;
   unsigned short control_port;

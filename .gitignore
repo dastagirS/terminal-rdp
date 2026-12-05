@@ -1,5 +1,6 @@
 # Build output
 build/
+protocol/
 terminal-rdp
 tests/crypto_vectors
 tests/decode_roundtrip
@@ -8,6 +9,7 @@ tests/server_core
 tests/http_server
 tests/video_packet
 tests/encoder
+tests/scale
 tests/update
 
 # Compiled objects and dependency files

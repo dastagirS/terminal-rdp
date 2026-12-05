@@ -16,6 +16,9 @@ typedef struct {
 
 encoder_t *encoder_create(encoder_config_t config, char *error, size_t error_size);
 
+encoder_t *encoder_create_named(const char *name, encoder_config_t config, char *error,
+                                size_t error_size);
+
 bool encoder_encode(encoder_t *encoder, const uint8_t *bgra, size_t bgra_stride,
                     const uint8_t **data, size_t *size, bool *keyframe);
 

@@ -5,6 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "capture.h"
+#include "encoder.h"
+
 typedef struct video_sender video_sender_t;
 
 enum { VIDEO_SENDER_ADDRESS_MAX = 64 };
@@ -13,8 +16,13 @@ typedef struct {
 
   unsigned short listen_port;
   int fps;
+  int frame_width;
+  int frame_height;
 
   size_t packet_size;
+
+  capture_t *capture;
+  encoder_t *encoder;
 } video_sender_config_t;
 
 video_sender_t *video_sender_create(const video_sender_config_t *config, char *error,

@@ -12,6 +12,7 @@ LIBS := -lcurl -lz -framework CoreFoundation -framework Security -framework Vide
         -framework CoreMedia -framework CoreVideo -framework Accelerate
 
 VENDOR := vendor/moonlight-common-c
+WAYLAND_PROTOCOL_DIR := protocol
 VENDOR_DEFINES := -DHAS_FCNTL=1 -DHAS_IOCTL=1 -DHAS_POLL=1 -DHAS_GETADDRINFO=1 \
                   -DHAS_GETNAMEINFO=1 -DHAS_INET_PTON=1 -DHAS_INET_NTOP=1 \
                   -DHAS_MSGHDR_FLAGS=1 -DHAS_SOCKLEN_T=1
@@ -31,24 +32,36 @@ VENDOR_CFLAGS := -std=gnu11 -O2 -w $(VENDOR_PLATFORM_DEFINES) $(VENDOR_DEFINES) 
 SERVE_SOURCES := src/main.c src/log.c src/memory.c src/version.c src/server_core.c \
                  src/server_identity.c src/http_server.c src/transport.c src/transport_plain.c \
                  src/transport_openssl.c src/paths.c src/rtsp.c src/rtsp_server.c src/video_packet.c \
-                 src/encoder.c src/progress.c src/update.c src/update_http.c src/video_sender.c src/test_pattern.c src/control_stream.c
+                 src/encoder.c src/scale.c src/progress.c src/update.c src/update_http.c src/video_sender.c src/test_pattern.c src/control_stream.c
 CLIENT_SOURCES := src/http.c src/moonlight_import.c src/sunshine.c src/platform_crypto_apple.c \
                   src/stream.c src/decoder.c src/presenter.c src/terminal_input.c
 
+WAYLAND_PROTOCOL_SOURCES := $(WAYLAND_PROTOCOL_DIR)/wlr-screencopy-protocol.c
+
+$(WAYLAND_PROTOCOL_DIR)/wlr-screencopy-unstable-v1-client-protocol.h: vendor/wayland/wlr-screencopy-unstable-v1.xml
+	mkdir -p $(WAYLAND_PROTOCOL_DIR)
+	wayland-scanner client-header $< $@
+
+$(WAYLAND_PROTOCOL_DIR)/wlr-screencopy-protocol.c: vendor/wayland/wlr-screencopy-unstable-v1.xml
+	mkdir -p $(WAYLAND_PROTOCOL_DIR)
+	wayland-scanner private-code $< $@
+
 ifeq ($(PLATFORM),Linux)
-OUR_SOURCES := $(SERVE_SOURCES) src/encoder_nvenc.c
+OUR_SOURCES := $(SERVE_SOURCES) src/encoder_nvenc.c src/capture_wayland.c $(WAYLAND_PROTOCOL_SOURCES)
 OUR_CFLAGS += -DTERMINAL_RDP_SERVE_ONLY -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
-LIBS := -lssl -lcrypto -ldl
+OUR_INCLUDES += -I$(WAYLAND_PROTOCOL_DIR)
+LIBS := -lssl -lcrypto -ldl -lwayland-client
 UPDATE_TEST_LIBS := -lcrypto -ldl
 TEST_LIBS := -lcurl
 else
-OUR_SOURCES := $(SERVE_SOURCES) $(CLIENT_SOURCES)
+OUR_SOURCES := $(SERVE_SOURCES) $(CLIENT_SOURCES) src/capture_none.c
 OUR_CFLAGS += -D_DARWIN_C_SOURCE
 LIBS := -lcurl -lz -framework CoreFoundation -framework Security -framework VideoToolbox \
         -framework CoreMedia -framework CoreVideo -framework Accelerate
 UPDATE_TEST_LIBS := -framework CoreFoundation -framework Security
 TEST_LIBS := -lcurl -lz -framework CoreFoundation -framework Security
 endif
+build/src/capture_wayland.o: $(WAYLAND_PROTOCOL_DIR)/wlr-screencopy-unstable-v1-client-protocol.h
 OUR_OBJECTS := $(OUR_SOURCES:%.c=build/%.o)
 
 OUR_CFLAGS += -DTERMINAL_RDP_VERSION='"$(VERSION)"'
@@ -88,21 +101,23 @@ DECODER_LIBS := -framework VideoToolbox -framework CoreMedia -framework CoreVide
                 -framework CoreFoundation
 
 ifeq ($(PLATFORM),Linux)
-test: tests/server_core tests/http_server tests/encoder tests/update tests/video_packet
+test: tests/server_core tests/http_server tests/encoder tests/scale tests/update tests/video_packet
 	./tests/server_core
 	./tests/http_server
 	./tests/encoder
+	./tests/scale
 	./tests/update
 	./tests/video_packet
 else
 test: tests/crypto_vectors tests/decode_roundtrip tests/terminal_input_keys tests/server_core \
-      tests/http_server tests/encoder tests/update tests/video_packet
+      tests/http_server tests/encoder tests/scale tests/update tests/video_packet
 	./tests/crypto_vectors
 	./tests/decode_roundtrip
 	./tests/terminal_input_keys
 	./tests/server_core
 	./tests/http_server
 	./tests/encoder
+	./tests/scale
 	./tests/update
 	./tests/video_packet
 endif
@@ -130,6 +145,9 @@ tests/encoder: tests/encoder.c src/encoder.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^)
 endif
 
+tests/scale: tests/scale.c src/scale.c
+	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^)
+
 tests/update: tests/update.c src/update.c src/update_http.c src/progress.c src/version.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^) $(UPDATE_TEST_LIBS)
 
@@ -138,7 +156,8 @@ tests/video_packet: tests/video_packet.c src/video_packet.c
 
 clean:
 	rm -rf build terminal-rdp tests/crypto_vectors tests/decode_roundtrip tests/terminal_input_keys \
-	       tests/server_core tests/http_server tests/encoder tests/update tests/video_packet
+	       tests/server_core tests/http_server tests/encoder tests/scale tests/update \
+	       tests/video_packet
 
 .PHONY: clean test
 

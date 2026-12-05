@@ -27,11 +27,30 @@ struct rtsp_server {
   rtsp_server_config_t config;
   transport_t *transport;
   video_sender_t *sender;
+  capture_t *capture;
+  encoder_t *encoder;
   uint64_t sessions;
   char session_id[kSessionIdBytes];
   char sps_base64[256];
   char pps_base64[256];
 };
+
+static void release_session_devices(rtsp_server_t *server) {
+  if (server->sender != NULL) {
+    video_sender_stop(server->sender);
+    video_sender_destroy(server->sender);
+    server->sender = NULL;
+  }
+  if (server->encoder != NULL) {
+    encoder_destroy(server->encoder);
+    server->encoder = NULL;
+  }
+  if (server->capture != NULL) {
+    capture_close(server->capture);
+    server->capture = NULL;
+  }
+}
+
 
 static unsigned int g_session_counter;
 
@@ -146,25 +165,62 @@ static int handle_announce(rtsp_server_t *server, const rtsp_request_t *request,
 static int handle_play(rtsp_server_t *server, const rtsp_request_t *request, char *response,
                        size_t capacity, char *error, size_t error_size)
 {
-  if (server->sender != NULL) {
-    video_sender_destroy(server->sender);
-    server->sender = NULL;
+  release_session_devices(server);
+
+  capture_t *capture = NULL;
+  encoder_t *encoder = NULL;
+  if (server->config.capture_screen) {
+    capture_config_t capture_config;
+    memset(&capture_config, 0, sizeof(capture_config));
+    capture_config.include_cursor = true;
+    capture = capture_open(&capture_config, error, error_size);
+    if (capture == NULL) {
+      return (int)rtsp_response_build(500, "Internal Server Error", request->cseq, NULL, NULL,
+                                      response, capacity);
+    }
+    encoder_config_t encoder_config;
+    memset(&encoder_config, 0, sizeof(encoder_config));
+    encoder_config.width = (uint32_t)server->config.width;
+    encoder_config.height = (uint32_t)server->config.height;
+    encoder_config.fps = (uint32_t)server->config.fps;
+    encoder_config.bitrate_kbps = server->config.bitrate_kbps;
+    if (server->config.encoder_name != NULL) {
+      encoder = encoder_create_named(server->config.encoder_name, encoder_config, error,
+                                     error_size);
+    } else {
+      encoder = encoder_create(encoder_config, error, error_size);
+    }
+    if (encoder == NULL) {
+      capture_close(capture);
+      return (int)rtsp_response_build(500, "Internal Server Error", request->cseq, NULL, NULL,
+                                      response, capacity);
+    }
+    log_info("session: capturing %dx%d at %d fps with %s", server->config.width,
+             server->config.height, server->config.fps, encoder_name(encoder));
   }
 
   video_sender_config_t config;
   memset(&config, 0, sizeof(config));
   config.listen_port = server->config.video_port;
   config.fps = server->config.fps;
+  config.frame_width = server->config.width;
+  config.frame_height = server->config.height;
   config.packet_size = 1024;
+  config.capture = capture;
+  config.encoder = encoder;
 
+  server->capture = capture;
+  server->encoder = encoder;
   server->sender = video_sender_create(&config, error, error_size);
   if (server->sender == NULL) {
+    release_session_devices(server);
     return (int)rtsp_response_build(500, "Internal Server Error", request->cseq, NULL, NULL,
                                     response, capacity);
   }
   if (!video_sender_start(server->sender, error, error_size)) {
     video_sender_destroy(server->sender);
     server->sender = NULL;
+    release_session_devices(server);
     return (int)rtsp_response_build(500, "Internal Server Error", request->cseq, NULL, NULL,
                                     response, capacity);
   }
@@ -316,11 +372,10 @@ int rtsp_server_service(rtsp_server_t *server, char *error, size_t error_size)
 
 void rtsp_server_stop_session(rtsp_server_t *server)
 {
-  if (server == NULL || server->sender == NULL) {
+  if (server == NULL) {
     return;
   }
-  video_sender_destroy(server->sender);
-  server->sender = NULL;
+  release_session_devices(server);
 
   server->session_id[0] = '\0';
 }

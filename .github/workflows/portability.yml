@@ -26,22 +26,22 @@ jobs:
         include:
           - name: debian-bookworm
             image: debian:bookworm
-            install: apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev libcurl4-openssl-dev curl
+            install: apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev libcurl4-openssl-dev libwayland-dev libwayland-bin curl
           - name: debian-trixie
             image: debian:trixie
-            install: apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev libcurl4-openssl-dev curl
+            install: apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev libcurl4-openssl-dev libwayland-dev libwayland-bin curl
           - name: ubuntu-2404
             image: ubuntu:24.04
-            install: apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev libcurl4-openssl-dev curl
+            install: apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev libcurl4-openssl-dev libwayland-dev libwayland-bin curl
           - name: fedora-latest
             image: fedora:latest
-            install: dnf install -y gcc make openssl-devel libcurl-devel curl
+            install: dnf install -y gcc make openssl-devel libcurl-devel wayland-devel curl
           - name: arch-latest
             image: archlinux:latest
-            install: pacman -Syu --noconfirm gcc make openssl curl
+            install: pacman -Syu --noconfirm gcc make openssl wayland curl
           - name: alpine-latest
             image: alpine:latest
-            install: apk add --no-cache build-base openssl-dev curl-dev curl
+            install: apk add --no-cache build-base openssl-dev curl-dev wayland-dev curl
     container:
       image: ${{ matrix.image }}
     steps:

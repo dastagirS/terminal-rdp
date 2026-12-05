@@ -14,6 +14,7 @@
 
 #include "log.h"
 #include "test_pattern.h"
+#include "scale.h"
 #include "video_packet.h"
 
 enum {
@@ -28,12 +29,19 @@ enum {
 
 static const int kPacketBufferBytes = 2048;
 
+enum { kLiveErrorMax = 256 };
+
 struct video_sender {
   int fd;
   struct sockaddr_in target;
   bool has_peer;
   int fps;
   size_t packet_size;
+  capture_t *capture;
+  encoder_t *encoder;
+  uint32_t encode_width;
+  uint32_t encode_height;
+  uint8_t *scaled;
   pthread_t thread;
   atomic_bool stop;
   atomic_bool running;
@@ -64,12 +72,55 @@ static void sleep_nanoseconds(int64_t duration)
   nanosleep(&request, NULL);
 }
 
+static bool send_picture(video_sender_t *sender, const unsigned char *data, size_t size,
+                         bool keyframe, uint32_t frame_index, uint16_t *sequence_number,
+                         uint32_t *stream_packet_index, unsigned char *packet) {
+  size_t count = video_packet_count(size, sender->packet_size);
+  if (count == 0) {
+    log_error("video: a frame needs more than %d packets", VIDEO_MAX_PACKETS_PER_FRAME);
+    return false;
+  }
+  const uint32_t timestamp_step = kRtpClockHz / (uint32_t)sender->fps;
+  video_packet_state_t state;
+  memset(&state, 0, sizeof(state));
+  state.packet_size = sender->packet_size;
+  state.ssrc = kSsrc;
+  state.frame_index = frame_index;
+  state.timestamp = frame_index * timestamp_step;
+  state.frame_type = keyframe ? kFrameTypeIdr : kFrameTypePFrame;
+
+  for (size_t index = 0; index < count; index++) {
+    video_packet_result_t result;
+    state.sequence_number = *sequence_number;
+    state.stream_packet_index = *stream_packet_index;
+    if (!video_packet_build(&state, data, size, index, count, packet, kPacketBufferBytes,
+                            &result)) {
+      log_error("video: cannot build packet %zu of frame %u", index, (unsigned int)frame_index);
+      return false;
+    }
+    ssize_t written = sendto(sender->fd, packet, result.length, 0,
+                             (struct sockaddr *)&sender->target, sizeof(sender->target));
+    if (written != (ssize_t)result.length) {
+      return false;
+    }
+    (*sequence_number)++;
+    (*stream_packet_index)++;
+    atomic_fetch_add(&sender->bytes_sent, (unsigned long long)result.length);
+  }
+  atomic_fetch_add(&sender->frames_sent, 1);
+  return true;
+}
+
+static inline bool sender_is_live(const video_sender_t *sender) {
+  return sender->capture != NULL && sender->encoder != NULL;
+}
+
 static void *sender_thread(void *context)
 {
   video_sender_t *sender = context;
   const test_pattern_frame_t *frames = test_pattern_frames();
   const int frame_count = test_pattern_frame_count();
-  if (frame_count <= 0) {
+  if (!sender_is_live(sender) && frame_count <= 0) {
     atomic_store(&sender->running, false);
     return NULL;
   }
@@ -83,7 +134,6 @@ static void *sender_thread(void *context)
   uint16_t sequence_number = 0;
   uint32_t stream_packet_index = 0;
   const int64_t frame_interval_ns = kNanosecondsPerSecond / sender->fps;
-  const uint32_t timestamp_step = kRtpClockHz / (uint32_t)sender->fps;
 
   while (!atomic_load(&sender->stop)) {
 
@@ -111,46 +161,43 @@ static void *sender_thread(void *context)
       continue;
     }
 
-    const test_pattern_frame_t *frame = &frames[frame_count > 0 ? frame_index % frame_count : 0];
-    size_t count = video_packet_count(frame->size, sender->packet_size);
-    if (count == 0) {
-      log_error("video: frame %u needs more than %d packets, stopping",
-                (unsigned int)frame_index, VIDEO_MAX_PACKETS_PER_FRAME);
-      break;
-    }
-
-    video_packet_state_t state;
-    memset(&state, 0, sizeof(state));
-    state.packet_size = sender->packet_size;
-    state.ssrc = kSsrc;
-    state.frame_index = frame_index;
-    state.timestamp = frame_index * timestamp_step;
-    state.frame_type = frame->keyframe ? kFrameTypeIdr : kFrameTypePFrame;
-
-    bool sent_all = true;
-    for (size_t index = 0; index < count; index++) {
-      video_packet_result_t result;
-      state.sequence_number = sequence_number;
-      state.stream_packet_index = stream_packet_index;
-      if (!video_packet_build(&state, frame->data, frame->size, index, count, packet,
-                              sizeof(packet), &result)) {
-        log_error("video: cannot build packet %zu of frame %u", index, (unsigned int)frame_index);
-        sent_all = false;
+    if (sender_is_live(sender)) {
+      capture_frame_t picture;
+      memset(&picture, 0, sizeof(picture));
+      char live_error[kLiveErrorMax];
+      live_error[0] = '\0';
+      if (!capture_next(sender->capture, &picture, live_error, sizeof(live_error))) {
+        log_error("capture: %s", live_error);
         break;
       }
-      ssize_t written = sendto(sender->fd, packet, result.length, 0,
-                               (struct sockaddr *)&sender->target, sizeof(sender->target));
-      if (written != (ssize_t)result.length) {
-
-        sent_all = false;
+      const uint8_t *pixels = picture.bgra;
+      size_t stride = picture.stride;
+      if (picture.width != sender->encode_width || picture.height != sender->encode_height) {
+        if (sender->scaled == NULL) {
+          log_error("video: no scale buffer for %ux%u", sender->encode_width,
+                    sender->encode_height);
+          break;
+        }
+        scale_bgra_to(picture.bgra, picture.width, picture.height, picture.stride, sender->scaled,
+                      sender->encode_width, sender->encode_height);
+        pixels = sender->scaled;
+        stride = (size_t)sender->encode_width * 4;
+      }
+      const uint8_t *encoded = NULL;
+      size_t encoded_size = 0;
+      bool keyframe = false;
+      if (encoder_encode(sender->encoder, pixels, stride, &encoded, &encoded_size, &keyframe)) {
+        if (!send_picture(sender, encoded, encoded_size, keyframe, frame_index, &sequence_number,
+                          &stream_packet_index, packet)) {
+          break;
+        }
+      }
+    } else {
+      const test_pattern_frame_t *frame = &frames[frame_index % frame_count];
+      if (!send_picture(sender, frame->data, frame->size, frame->keyframe, frame_index,
+                        &sequence_number, &stream_packet_index, packet)) {
         break;
       }
-      sequence_number++;
-      stream_packet_index++;
-      atomic_fetch_add(&sender->bytes_sent, (unsigned long long)result.length);
-    }
-    if (sent_all) {
-      atomic_fetch_add(&sender->frames_sent, 1);
     }
 
     frame_index++;
@@ -190,7 +237,8 @@ video_sender_t *video_sender_create(const video_sender_config_t *config, char *e
   sender->fd = socket(AF_INET, SOCK_DGRAM, 0);
   if (sender->fd < 0) {
     snprintf(error, error_size, "video: cannot create a socket: %s", strerror(errno));
-    free(sender);
+    free(sender->scaled);
+  free(sender);
     return NULL;
   }
 
@@ -205,7 +253,8 @@ video_sender_t *video_sender_create(const video_sender_config_t *config, char *e
     snprintf(error, error_size, "video: cannot bind udp port %u: %s", config->listen_port,
              strerror(errno));
     close(sender->fd);
-    free(sender);
+    free(sender->scaled);
+  free(sender);
     return NULL;
   }
   memset(&sender->target, 0, sizeof(sender->target));
@@ -259,6 +308,7 @@ void video_sender_destroy(video_sender_t *sender)
 
            (unsigned long long)atomic_load(&sender->frames_sent),
            (unsigned long long)atomic_load(&sender->bytes_sent));
+  free(sender->scaled);
   free(sender);
 }
 

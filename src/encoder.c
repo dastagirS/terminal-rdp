@@ -18,6 +18,47 @@ static void register_backends(void) {
 #endif
 }
 
+static encoder_t *open_backend(const encoder_backend_t *backend, encoder_config_t config,
+                               char *error, size_t error_size) {
+  void *state = backend->open(config, error, error_size);
+  if (state == NULL) {
+    return NULL;
+  }
+  encoder_t *encoder = calloc(1, sizeof *encoder);
+  if (encoder == NULL) {
+    backend->close(state);
+    snprintf(error, error_size, "out of memory");
+    return NULL;
+  }
+  encoder->backend = backend;
+  encoder->state = state;
+  return encoder;
+}
+
+encoder_t *encoder_create_named(const char *name, encoder_config_t config, char *error,
+                                size_t error_size) {
+  register_backends();
+  if (config.width % kEvenDivisor != 0 || config.height % kEvenDivisor != 0) {
+    snprintf(error, error_size, "encoder needs even dimensions, got %ux%u", config.width,
+             config.height);
+    return NULL;
+  }
+  for (size_t index = 0; index < backend_count; index++) {
+    if (strcmp(backends[index]->name, name) != 0) {
+      continue;
+    }
+    char reason[kErrorMax];
+    reason[0] = '\0';
+    if (!backends[index]->probe(reason, sizeof reason)) {
+      snprintf(error, error_size, "%s: %s", name, reason);
+      return NULL;
+    }
+    return open_backend(backends[index], config, error, error_size);
+  }
+  snprintf(error, error_size, "unknown encoder \"%s\"", name);
+  return NULL;
+}
+
 encoder_t *encoder_create(encoder_config_t config, char *error, size_t error_size) {
   register_backends();
 
@@ -43,19 +84,7 @@ encoder_t *encoder_create(encoder_config_t config, char *error, size_t error_siz
       }
       continue;
     }
-    void *state = backends[index]->open(config, error, error_size);
-    if (state == NULL) {
-      return NULL;
-    }
-    encoder_t *encoder = calloc(1, sizeof *encoder);
-    if (encoder == NULL) {
-      backends[index]->close(state);
-      snprintf(error, error_size, "out of memory");
-      return NULL;
-    }
-    encoder->backend = backends[index];
-    encoder->state = state;
-    return encoder;
+    return open_backend(backends[index], config, error, error_size);
   }
 
   if (reported == 0) {

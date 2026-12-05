@@ -33,12 +33,15 @@ static const unsigned short kServeHttpsPort = 47984;
 static const unsigned short kServeRtspPort = 48010;
 static const int kServeDesktopAppId = 881448767;
 
+static const unsigned int kServeBitrateKbps = 12000;
 static const unsigned short kServeVideoPort = 47998;
 static const unsigned short kServeAudioPort = 48000;
 static const unsigned short kServeControlPort = 47999;
 
 static volatile sig_atomic_t g_serve_interrupted;
 static bool g_serve_plain_http;
+static bool g_serve_capture;
+static const char *g_serve_encoder;
 static bool g_control_peer_seen;
 
 static void handle_serve_signal(int signal_number)
@@ -66,11 +69,14 @@ static void usage(FILE *out)
           "terminal-rdp - Moonlight/Sunshine host built without the terminal client\n"
           "\n"
           "Usage:\n"
-          "  terminal-rdp serve [--plain-http]                  serve this desktop\n"
+          "  terminal-rdp serve [--plain-http] [--capture] [--encoder N]\n"
+          "                                                    serve this desktop\n"
           "  terminal-rdp encoders                              report which video encoders work here\n"
           "  terminal-rdp update                                install the newest release\n"
           "  terminal-rdp version                               print the version\n"
           "\n"
+          "  --capture     stream this screen instead of the test pattern (Wayland)\n"
+          "  --encoder N   nvenc, or auto for the fastest available\n"
           "  --log-level L error, warn, info (default) or debug\n"
           "  --log-file P  log destination\n"
           "  --log-echo    mirror info/debug to stderr as well as the file\n");
@@ -110,6 +116,8 @@ static void usage(FILE *out)
           "  --no-input    do not forward keyboard and mouse to the host\n"
           "  --stats       write a statistics line every 2 s to the log\n"
           "  --verbose     debug level: connection stages and common-c messages\n"
+          "  --capture     stream this screen instead of the test pattern (Wayland)\n"
+          "  --encoder N   nvenc, or auto for the fastest available\n"
           "  --log-level L error, warn, info (default) or debug\n"
           "  --log-file P  log destination (default ~/Library/Logs/terminal-rdp/session.log)\n"
           "  --log-echo    mirror info/debug to stderr as well as the file\n"
@@ -632,6 +640,9 @@ static int command_serve(char *error, size_t error_size)
   rtsp_config.width = 1280;
   rtsp_config.height = 720;
   rtsp_config.fps = 60;
+  rtsp_config.capture_screen = g_serve_capture;
+  rtsp_config.encoder_name = g_serve_encoder;
+  rtsp_config.bitrate_kbps = kServeBitrateKbps;
   rtsp_config.video_port = kServeVideoPort;
   rtsp_config.audio_port = kServeAudioPort;
   rtsp_config.control_port = kServeControlPort;
@@ -849,7 +860,11 @@ int main(int argc, char **argv)
 #endif
   if (strcmp(command, "serve") == 0) {
     for (int index = 2; index < argc; index++) {
-      if (strcmp(argv[index], "--plain-http") == 0) {
+      if (strcmp(argv[index], "--capture") == 0) {
+        g_serve_capture = true;
+      } else if (strcmp(argv[index], "--encoder") == 0 && index + 1 < argc) {
+        g_serve_encoder = argv[++index];
+      } else if (strcmp(argv[index], "--plain-http") == 0) {
         g_serve_plain_http = true;
       }
     }
