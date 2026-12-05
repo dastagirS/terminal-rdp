@@ -3,8 +3,19 @@ name: portability
 on:
   push:
     branches: [master]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "tools/**"
+      - "vendor/**"
+      - "Makefile"
+      - ".github/workflows/portability.yml"
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: portability-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   distro:

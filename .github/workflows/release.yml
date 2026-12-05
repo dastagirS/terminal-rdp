@@ -2,7 +2,6 @@ name: build and release
 
 on:
   push:
-    branches: [master]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -11,6 +10,10 @@ on:
         description: "tag to publish, for example v0.1.0"
         required: true
         type: string
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   VERSION: ${{ github.event.inputs.version || github.ref_name }}
