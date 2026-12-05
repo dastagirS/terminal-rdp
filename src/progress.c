@@ -72,11 +72,11 @@ void progress_render(const progress_state_t *state, char *out, size_t out_size) 
     }
   }
 
-  char transferred[32];
-  char transferred_text[64];
+  char transferred[24];
+  char transferred_text[56];
   progress_human_bytes(state->transferred, transferred, sizeof transferred);
   if (state->total > 0) {
-    char total[32];
+    char total[24];
     progress_human_bytes(state->total, total, sizeof total);
     snprintf(transferred_text, sizeof transferred_text, "%s/%s", transferred, total);
   } else {
@@ -84,15 +84,15 @@ void progress_render(const progress_state_t *state, char *out, size_t out_size) 
   }
 
   char speed_text[32] = "";
-  char eta_text[16] = "";
+  char eta_text[48] = "";
   if (state->elapsed_ms > 0) {
     double seconds = state->elapsed_ms / 1000.0;
     double per_second = (double)state->transferred / seconds;
-    char speed_bytes[32];
+    char speed_bytes[24];
     progress_human_bytes((long long)per_second, speed_bytes, sizeof speed_bytes);
     snprintf(speed_text, sizeof speed_text, "%s/s", speed_bytes);
     if (state->total > 0 && per_second > 0 && state->transferred < state->total) {
-      char duration[16];
+      char duration[32];
       format_duration((double)(state->total - state->transferred) / per_second, duration,
                       sizeof duration);
       snprintf(eta_text, sizeof eta_text, "eta %s", duration);

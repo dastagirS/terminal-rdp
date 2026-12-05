@@ -5,7 +5,7 @@
 #include "progress.h"
 #include "update.h"
 
-enum { kLineMax = 256, kDigestBuffer = 65 };
+enum { kLineMax = 320, kDigestBuffer = 65 };
 
 static int failures = 0;
 
@@ -200,7 +200,7 @@ static void test_bar_length(void) {
 }
 
 static void test_human_bytes(void) {
-  char text[32];
+  char text[48];
   progress_human_bytes(512, text, sizeof text);
   expect(strcmp(text, "512 B") == 0, "small sizes stay in bytes");
   progress_human_bytes(1536, text, sizeof text);

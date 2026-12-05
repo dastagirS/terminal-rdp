@@ -428,7 +428,7 @@ static bool on_download_progress(void *context, long long transferred, long long
   state.total = total;
   state.elapsed_ms = now - ui->started_ms;
   state.width = terminal_width();
-  char line[256];
+  char line[320];
   progress_render(&state, line, sizeof line);
   fprintf(stderr, "\r\x1b[2K%s", line);
   fflush(stderr);
