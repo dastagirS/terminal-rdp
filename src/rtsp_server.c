@@ -175,6 +175,7 @@ static int handle_play(rtsp_server_t *server, const rtsp_request_t *request, cha
     capture_config.include_cursor = true;
     capture = capture_open(&capture_config, error, error_size);
     if (capture == NULL) {
+      log_error("capture: %s", error);
       return (int)rtsp_response_build(500, "Internal Server Error", request->cseq, NULL, NULL,
                                       response, capacity);
     }
@@ -191,6 +192,7 @@ static int handle_play(rtsp_server_t *server, const rtsp_request_t *request, cha
       encoder = encoder_create(encoder_config, error, error_size);
     }
     if (encoder == NULL) {
+      log_error("encoder: %s", error);
       capture_close(capture);
       return (int)rtsp_response_build(500, "Internal Server Error", request->cseq, NULL, NULL,
                                       response, capacity);
@@ -213,11 +215,13 @@ static int handle_play(rtsp_server_t *server, const rtsp_request_t *request, cha
   server->encoder = encoder;
   server->sender = video_sender_create(&config, error, error_size);
   if (server->sender == NULL) {
+    log_error("video: %s", error);
     release_session_devices(server);
     return (int)rtsp_response_build(500, "Internal Server Error", request->cseq, NULL, NULL,
                                     response, capacity);
   }
   if (!video_sender_start(server->sender, error, error_size)) {
+    log_error("video: %s", error);
     video_sender_destroy(server->sender);
     server->sender = NULL;
     release_session_devices(server);

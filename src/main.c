@@ -9,6 +9,7 @@
 #include <strings.h>
 
 #include "http_server.h"
+#include "capture.h"
 #include "encoder.h"
 #include "update.h"
 #include "log.h"
@@ -632,6 +633,39 @@ static int command_serve(char *error, size_t error_size)
   if (!secure_config.plain) {
     log_info("serving on https port %u; identity %s", config.https_port,
              identity.certificate_path);
+  }
+
+  if (g_serve_capture) {
+    char probe_error[MAIN_ERROR_SIZE];
+    probe_error[0] = '\0';
+    capture_config_t probe_capture;
+    memset(&probe_capture, 0, sizeof(probe_capture));
+    probe_capture.include_cursor = true;
+    capture_t *probe = capture_open(&probe_capture, probe_error, sizeof(probe_error));
+    if (probe == NULL) {
+      transport_destroy(secure);
+      transport_destroy(plain);
+      return fail(probe_error);
+    }
+    capture_close(probe);
+
+    encoder_config_t probe_encoder;
+    memset(&probe_encoder, 0, sizeof(probe_encoder));
+    probe_encoder.width = 1280;
+    probe_encoder.height = 720;
+    probe_encoder.fps = 60;
+    probe_encoder.bitrate_kbps = kServeBitrateKbps;
+    encoder_t *probe_enc = g_serve_encoder != NULL
+                               ? encoder_create_named(g_serve_encoder, probe_encoder, probe_error,
+                                                      sizeof(probe_error))
+                               : encoder_create(probe_encoder, probe_error, sizeof(probe_error));
+    if (probe_enc == NULL) {
+      transport_destroy(secure);
+      transport_destroy(plain);
+      return fail(probe_error);
+    }
+    log_info("capture: %s ready, encoding with %s", capture_name(probe), encoder_name(probe_enc));
+    encoder_destroy(probe_enc);
   }
 
   rtsp_server_config_t rtsp_config;
