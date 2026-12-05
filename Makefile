@@ -97,6 +97,10 @@ build/vendor/%.o: vendor/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(VENDOR_CFLAGS) -MMD -MP -c -o $@ $<
 
+build/$(WAYLAND_PROTOCOL_DIR)/%.o: $(WAYLAND_PROTOCOL_DIR)/%.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -MMD -MP -c -o $@ $<
+
 DECODER_LIBS := -framework VideoToolbox -framework CoreMedia -framework CoreVideo \
                 -framework CoreFoundation
 
