@@ -137,13 +137,11 @@ static void on_frame_flags(void *data, struct zwlr_screencopy_frame_v1 *frame, u
 }
 
 static void on_frame_ready(void *data, struct zwlr_screencopy_frame_v1 *frame, uint32_t seconds_high,
-                           uint32_t seconds_low, uint32_t nanoseconds_high,
-                           uint32_t nanoseconds_low) {
+                           uint32_t seconds_low, uint32_t nanoseconds) {
   (void)frame;
   (void)seconds_high;
   (void)seconds_low;
-  (void)nanoseconds_high;
-  (void)nanoseconds_low;
+  (void)nanoseconds;
   ((capture_t *)data)->copy_ready = true;
 }
 
