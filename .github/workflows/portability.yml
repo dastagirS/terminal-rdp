@@ -9,7 +9,6 @@ on:
       - "tools/**"
       - "vendor/**"
       - "Makefile"
-      - ".github/workflows/portability.yml"
   pull_request:
   workflow_dispatch:
 
