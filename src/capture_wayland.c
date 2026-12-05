@@ -264,7 +264,7 @@ static const char *runtime_directory(void) {
 
 static bool socket_exists(const char *runtime, const char *name) {
   char path[kErrorMax];
-  snprintf(path, sizeof path, "%s/%s", runtime, name);
+  snprintf(path, sizeof path, "%.100s/%.60s", runtime, name);
   struct stat info;
   return stat(path, &info) == 0 && S_ISSOCK(info.st_mode);
 }
@@ -343,7 +343,7 @@ capture_t *capture_open(const capture_config_t *config, char *error, size_t erro
     socket_path[0] = '\0';
     const char *socket_state = "no wayland socket found";
     if (display_name != NULL && display_name[0] != '\0') {
-      snprintf(socket_path, sizeof socket_path, "%s/%s", runtime_directory(), display_name);
+      snprintf(socket_path, sizeof socket_path, "%.100s/%.60s", runtime_directory(), display_name);
       socket_state = socket_exists(runtime_directory(), display_name) ? "socket present"
                                                                       : "socket missing";
     }
