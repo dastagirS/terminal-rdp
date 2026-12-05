@@ -2,6 +2,7 @@
 
 #include <stdatomic.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static atomic_size_t g_peak_bytes;
 
@@ -21,8 +22,6 @@ size_t memory_footprint_bytes(void)
 
 #else
 
-// Linux reports resident pages rather than a footprint. The second field of
-// /proc/self/statm is the resident page count.
 size_t memory_footprint_bytes(void)
 {
   FILE *file = fopen("/proc/self/statm", "r");
@@ -36,7 +35,11 @@ size_t memory_footprint_bytes(void)
   if (scanned != 2) {
     return 0;
   }
-  return (size_t)resident_pages * 4096u;
+  long page_bytes = sysconf(_SC_PAGESIZE);
+  if (page_bytes <= 0) {
+    page_bytes = 4096;
+  }
+  return (size_t)resident_pages * (size_t)page_bytes;
 }
 
 #endif

@@ -1,11 +1,3 @@
-// Decoder round trip: encode synthetic frames with VideoToolbox, repack them the
-// way moonlight-common-c delivers them (Annex-B buffer list with SPS/PPS ahead of
-// the keyframe), and confirm src/decoder.c decodes them back.
-//
-// This is the only way to exercise the decode path without a live host, and it
-// checks the two things that break first: parameter-set handling and the
-// Annex-B to length-prefixed rewrite.
-
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMedia/CoreMedia.h>
 #include <CoreVideo/CoreVideo.h>
@@ -42,15 +34,11 @@ static void append_start_code(unsigned char **cursor, size_t *remaining)
   *remaining -= sizeof(code);
 }
 
-// Splits a length-prefixed sample into Annex-B NALs, marking parameter sets.
 static unsigned char *g_sps;
 static size_t g_sps_size;
 static unsigned char *g_pps;
 static size_t g_pps_size;
 
-// VideoToolbox may keep the parameter sets only in the format description rather
-// than in the sample data, so they are pulled out explicitly and prepended to the
-// keyframe the way moonlight-common-c delivers them.
 static void capture_parameter_sets(CMSampleBufferRef sample_buffer)
 {
   if (g_sps != NULL) {
@@ -76,7 +64,7 @@ static void capture_parameter_sets(CMSampleBufferRef sample_buffer)
       memcpy(g_pps, pps, g_pps_size);
     }
   }
-  // The pointers from the format description are owned by CoreMedia; copy the SPS.
+
   unsigned char *sps_copy = malloc(g_sps_size);
   if (sps_copy == NULL) {
     g_sps = NULL;
@@ -85,7 +73,6 @@ static void capture_parameter_sets(CMSampleBufferRef sample_buffer)
   memcpy(sps_copy, g_sps, g_sps_size);
   g_sps = sps_copy;
 }
-
 
 static LENTRY *append_entry(LENTRY *head, LENTRY **tail, const unsigned char *nal,
                             size_t length, int buffer_type)
@@ -208,7 +195,7 @@ static void on_frame(void *context, CVPixelBufferRef frame, uint64_t presentatio
   if (CVPixelBufferLockBaseAddress(frame, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess) {
     unsigned char *base = CVPixelBufferGetBaseAddress(frame);
     size_t row_bytes = CVPixelBufferGetBytesPerRow(frame);
-    // Decoder output is BGRA.
+
     memcpy(result->top_left, base + (size_t)20 * row_bytes + 20 * 4, 3);
     memcpy(result->bottom_left, base + (size_t)(result->height - 20) * row_bytes + 20 * 4, 3);
     CVPixelBufferUnlockBaseAddress(frame, kCVPixelBufferLock_ReadOnly);
@@ -383,7 +370,7 @@ int main(void)
       decoded_any = true;
       check(result.width == FRAME_WIDTH && result.height == FRAME_HEIGHT,
             "decoded frame matches the source size");
-      // Top half red, bottom half blue: allow for lossy compression and 4:2:0.
+
       bool top_red = result.top_left[2] > 150 && result.top_left[0] < 100;
       bool bottom_blue = result.bottom_left[0] > 150 && result.bottom_left[2] < 100;
       check(top_red, "top half decodes as red");

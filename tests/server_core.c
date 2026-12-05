@@ -1,12 +1,3 @@
-// Tests for the serve-side protocol answers.
-//
-// The documents this server emits are parsed back with the client's own helpers
-// (xml_tag_text, xml_attribute). A reply the client cannot read is a bug whether or
-// not the strings look right.
-//
-// Every value comes from tests/fixtures.h and every request line is formatted from
-// those fixtures, so no test repeats a port, id or key by hand.
-
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,7 +7,7 @@
 #include "server_core.h"
 
 static const int kStatusOk = 200;
-// Long enough for the full launch query the client sends.
+
 enum { kQueryBytes = 512, kLineBytes = 640, kBodyBytes = 4096, kTextBytes = 512 };
 
 static int g_failures;
@@ -29,8 +20,6 @@ static void check(bool condition, const char *description)
   }
 }
 
-// Formats a request line with the guard the servers expect, so a fixture change
-// cannot silently truncate a query.
 static bool format_request(char *buffer, size_t capacity, const char *path, const char *query)
 {
   int written = snprintf(buffer, capacity, "GET %s%s HTTP/1.1", path, query);
@@ -109,7 +98,6 @@ static void test_app_list(server_t *server)
   char body[kBodyBytes];
   check(server_handle(server, &request, kFixtureAddress, body, sizeof(body)) == kStatusOk, "applist answers 200");
 
-  // The same scan the client performs in sunshine_apps.
   char expected_id[64];
   snprintf(expected_id, sizeof(expected_id), "%d", kFixtureAppId);
   size_t offset = 0;
@@ -156,8 +144,6 @@ static void test_launch_and_cancel(server_t *server)
   check(xml_tag_text(body, "gamesession", 0, text, sizeof(text), NULL), "client finds gamesession");
   check(text[0] != '\0', "gamesession is not empty");
 
-  // The client verifies a cancel by re-reading /serverinfo, which must name the
-  // running app while the session is live.
   server_request_t info;
   check(server_parse_request_line("GET /serverinfo HTTP/1.1", &info), "serverinfo parses");
   check(server_handle(server, &info, kFixtureAddress, body, sizeof(body)) == kStatusOk, "serverinfo answers 200");
@@ -165,8 +151,6 @@ static void test_launch_and_cancel(server_t *server)
   check(strcmp(text, kFixtureAppTitle) == 0, "serverinfo reports the running app");
 }
 
-// A host reachable on several addresses must answer with the one the client used,
-// otherwise the client is sent to an address that cannot work for it.
 static void test_advertised_address(server_t *server)
 {
   make_server(server);
@@ -195,8 +179,6 @@ static void test_advertised_address(server_t *server)
   check(xml_tag_text(body, "LocalIP", 0, text, sizeof(text), NULL), "LocalIP present");
   check(strcmp(text, kFixturePeerAddress) == 0, "LocalIP is the address the client reached");
 
-  // An unknown local address falls back to the configured one rather than emitting
-  // an empty or loopback address.
   make_server(server);
   check(format_launch_query(line, sizeof(line), "/launch", mode, kFixtureRiKey, kFixtureRiKeyId),
         "launch line formats again");
@@ -248,8 +230,6 @@ static void test_rejections(server_t *server)
   char expected_id[64];
   snprintf(expected_id, sizeof(expected_id), "%d", kFixtureAppId);
 
-  // Unknown app: an id that is one past the registered one, so the test cannot
-  // accidentally borrow an id that some other fixture adds later.
   char query[kQueryBytes];
   snprintf(query, sizeof(query), "?appid=%d&mode=%dx%dx%d", kFixtureUnknownAppId, kFixtureWidth,
            kFixtureHeight, kFixtureFps);

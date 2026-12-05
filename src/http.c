@@ -25,9 +25,6 @@ static size_t append_body(void *contents, size_t size, size_t count, void *user_
 static http_timings_t g_timings_total;
 static unsigned long long g_request_count;
 
-// curl reports cumulative times from the start of the request, so each phase is
-// the difference between consecutive checkpoints. A phase the request never
-// reached (no TLS on plain HTTP) reads as 0 rather than a negative time.
 static double elapsed_since(double checkpoint, double previous)
 {
   if (checkpoint <= 0 || checkpoint < previous) {
@@ -36,8 +33,6 @@ static double elapsed_since(double checkpoint, double previous)
   return (checkpoint - previous) * 1000.0;
 }
 
-// The query string carries the remote-input key, which is session encryption
-// material. Logs keep the endpoint and drop the parameters.
 static void endpoint_of(const char *url, char *out, size_t out_size)
 {
   size_t length = strcspn(url, "?");
@@ -63,8 +58,6 @@ static void record_timings(CURL *handle, const char *url, long status)
   curl_easy_getinfo(handle, CURLINFO_STARTTRANSFER_TIME, &start_transfer);
   curl_easy_getinfo(handle, CURLINFO_TOTAL_TIME, &total);
 
-  // Without a TLS handshake APPCONNECT stays at 0, so the request-writing phase
-  // starts where the connection completed.
   double handshake_end = app_connect > 0 ? app_connect : connect;
 
   http_timings_t timings = {
@@ -105,8 +98,7 @@ bool http_get(const http_request_t *request, http_response_t *response, char *er
               size_t error_size)
 {
   memset(response, 0, sizeof(*response));
-  // Fail closed: an HTTPS host is only reachable through its pinned certificate,
-  // so a missing pin must not silently degrade into no verification at all.
+
   const bool is_https = strncmp(request->url, "https://", 8) == 0;
   if (is_https && (request->pinned_cert_path == NULL || request->pinned_cert_path[0] == '\0')) {
     snprintf(error, error_size, "no pinned server certificate for %s", request->url);
@@ -136,14 +128,11 @@ bool http_get(const http_request_t *request, http_response_t *response, char *er
   curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
   curl_easy_setopt(handle, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
-  // macOS ships LibreSSL 3.3.6, whose TLS 1.3 client flight Sunshine's BoringSSL
-  // rejects with a decode_error alert. TLS 1.2 works, so cap it rather than
-  // depend on a Homebrew curl.
+
   curl_easy_setopt(handle, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2 | CURL_SSLVERSION_MAX_TLSv1_2);
 
   if (is_https) {
-    // The host's own certificate is the only CA we trust; its name is the host's
-    // name rather than the address we dial, so verification is against the pin.
+
     curl_easy_setopt(handle, CURLOPT_CAINFO, request->pinned_cert_path);
     curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 0L);
@@ -155,7 +144,7 @@ bool http_get(const http_request_t *request, http_response_t *response, char *er
 
   CURLcode result = curl_easy_perform(handle);
   if (result != CURLE_OK) {
-    // Timings are still worth recording on failure: they say which phase died.
+
     record_timings(handle, request->url, -1);
     snprintf(error, error_size, "%s: %s", request->url, curl_easy_strerror(result));
     curl_slist_free_all(headers);

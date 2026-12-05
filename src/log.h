@@ -11,18 +11,12 @@ typedef enum {
   LOG_LEVEL_DEBUG = 3,
 } log_level_t;
 
-// Opens the log file for appending, rotating it first when it has grown past the
-// size cap. Returns false and fills error when the file cannot be opened; logging
-// then stays on stderr so a problem is never silently lost.
 bool log_open(const char *path, log_level_t level, char *error, size_t error_size);
 void log_close(void);
 
 log_level_t log_level_from_name(const char *name);
 const char *log_level_name(log_level_t level);
 
-// Mirrors messages to stderr as well as the file. The presenter paints on
-// stdout, so stderr stays readable, but the alternate screen hides it; the file
-// is what survives a session.
 void log_set_echo(bool echo);
 
 void log_message(log_level_t level, const char *format, ...)

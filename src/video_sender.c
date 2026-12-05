@@ -17,9 +17,9 @@
 #include "video_packet.h"
 
 enum {
-  // Frames are due on this grid; the loop keeps running while the flag is clear.
+
   kNanosecondsPerSecond = 1000000000,
-  // The RTP clock for H.264, from RFC 6184.
+
   kRtpClockHz = 90000,
   kSsrc = 0x54445250,
   kFrameTypeIdr = 2,
@@ -60,7 +60,7 @@ static void sleep_nanoseconds(int64_t duration)
   struct timespec request;
   request.tv_sec = (time_t)(duration / kNanosecondsPerSecond);
   request.tv_nsec = (long)(duration % kNanosecondsPerSecond);
-  // A signal can cut the sleep short; the pacing loop recomputes the deadline anyway.
+
   nanosleep(&request, NULL);
 }
 
@@ -86,8 +86,7 @@ static void *sender_thread(void *context)
   const uint32_t timestamp_step = kRtpClockHz / (uint32_t)sender->fps;
 
   while (!atomic_load(&sender->stop)) {
-    // Pings from the client reveal where its video socket is listening. They arrive
-    // before and during streaming, so this runs every frame.
+
     for (;;) {
       struct sockaddr_in source;
       socklen_t source_length = sizeof(source);
@@ -107,7 +106,7 @@ static void *sender_thread(void *context)
     }
 
     if (!sender->has_peer) {
-      // Nothing to send to until the client pings; wait for the next frame interval.
+
       sleep_nanoseconds(frame_interval_ns);
       continue;
     }
@@ -142,8 +141,7 @@ static void *sender_thread(void *context)
       ssize_t written = sendto(sender->fd, packet, result.length, 0,
                                (struct sockaddr *)&sender->target, sizeof(sender->target));
       if (written != (ssize_t)result.length) {
-        // A full socket buffer means the client is not keeping up; dropping this frame
-        // is better than blocking, and the next keyframe repairs the reference chain.
+
         sent_all = false;
         break;
       }
@@ -157,8 +155,6 @@ static void *sender_thread(void *context)
 
     frame_index++;
 
-    // Pace to the absolute deadline for this frame rather than sleeping a fixed
-    // interval, so an occasional slow frame does not shift every frame after it.
     int64_t due = (int64_t)frame_index * frame_interval_ns;
     struct timespec now;
     now_monotonic(&now);
@@ -198,9 +194,6 @@ video_sender_t *video_sender_create(const video_sender_config_t *config, char *e
     return NULL;
   }
 
-  // The listening socket is also the sending socket, so the address the client pings
-  // is the address replies come from: the client matches pings by payload, but a
-  // stable source port is what makes its own ping replies land here.
   int reuse = 1;
   setsockopt(sender->fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
   struct sockaddr_in local;

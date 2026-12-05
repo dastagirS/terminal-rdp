@@ -9,6 +9,7 @@
 #include <strings.h>
 
 #include "http_server.h"
+#include "encoder.h"
 #include "log.h"
 #include "control_stream.h"
 #include "rtsp_server.h"
@@ -17,8 +18,6 @@
 #include "transport.h"
 #include "version.h"
 
-// Serving runs on any platform. The client half needs VideoToolbox, vImage and
-// CommonCrypto, so it is compiled out of the Linux build.
 #ifndef TERMINAL_RDP_SERVE_ONLY
 #include "moonlight_import.h"
 #include "presenter.h"
@@ -26,16 +25,13 @@
 #include "sunshine.h"
 #endif
 
-// The Moonlight protocol version this server speaks. 7.1.431 is the single-PLAY
-// handshake with a 13-channel control stream and an 8-byte video frame header.
 static const char kServeAppVersion[] = "7.1.431.-1";
 
-// Ports Sunshine uses, so clients need no configuration.
 static const unsigned short kServeHttpPort = 47989;
 static const unsigned short kServeHttpsPort = 47984;
 static const unsigned short kServeRtspPort = 48010;
 static const int kServeDesktopAppId = 881448767;
-// The client binds these same numbers locally, so the server must use them too.
+
 static const unsigned short kServeVideoPort = 47998;
 static const unsigned short kServeAudioPort = 48000;
 static const unsigned short kServeControlPort = 47999;
@@ -60,8 +56,6 @@ static const int kDefaultWidth = 1280;
 static const int kDefaultHeight = 720;
 static const int kDefaultFps = 30;
 
-// Error buffers are sized here rather than from the client headers, which the
-// serve-only build does not compile.
 enum { MAIN_ERROR_SIZE = 512 };
 
 static void usage(FILE *out)
@@ -72,6 +66,7 @@ static void usage(FILE *out)
           "\n"
           "Usage:\n"
           "  terminal-rdp serve [--plain-http]                  serve this desktop\n"
+          "  terminal-rdp encoders                              report which video encoders work here\n"
           "  terminal-rdp version                               print the version\n"
           "\n"
           "  --log-level L error, warn, info (default) or debug\n"
@@ -92,6 +87,7 @@ static void usage(FILE *out)
           "  terminal-rdp stream <host> <app> [options]         connect and drain video\n"
           "  terminal-rdp paint-test [--seconds N] [--fps N]    check kitty graphics, no host needed\n"
           "  terminal-rdp serve [--plain-http]                  host side: serve this desktop\n"
+          "  terminal-rdp encoders                              report which video encoders work here\n"
           "  terminal-rdp pair <host> <pin>                     not implemented yet\n"
           "  terminal-rdp version                               print the version\n"
           "\n"
@@ -120,7 +116,6 @@ static void usage(FILE *out)
           kDefaultWidth, kDefaultHeight, kDefaultFps);
 }
 
-// Log flags are global so they work in any position and for any command.
 static int parse_log_flags(int *argc, char **argv, bool *trace)
 {
   char error[MAIN_ERROR_SIZE];
@@ -128,8 +123,6 @@ static int parse_log_flags(int *argc, char **argv, bool *trace)
   log_level_t level = LOG_LEVEL_INFO;
   *trace = false;
 
-  // Consumed flags are compacted out of argv so each command's own parser only
-  // ever sees its own options.
   int kept = 1;
   for (int index = 1; index < *argc; index++) {
     if (strcmp(argv[index], "--verbose") == 0) {
@@ -151,8 +144,7 @@ static int parse_log_flags(int *argc, char **argv, bool *trace)
   *argc = kept;
 
   if (!log_open(path, level, error, sizeof(error))) {
-    // A log file that cannot be opened must not stop the session; the message
-    // already went to stderr through fail().
+
     fail(error);
     return 1;
   }
@@ -165,8 +157,6 @@ typedef struct {
   host_entry_t hosts[MAX_HOSTS];
   int host_count;
 } client_t;
-
-
 
 static int load_client(client_t *client)
 {
@@ -182,9 +172,6 @@ static int load_client(client_t *client)
   return 0;
 }
 
-// An address typed on the command line needs no Moonlight entry. Tailscale hands
-// out 100.x addresses that Moonlight has never seen, so a literal is adopted as a
-// host with the default port rather than refused.
 static bool looks_like_address(const char *needle)
 {
   if (needle == NULL || needle[0] == '\0') {
@@ -281,7 +268,6 @@ static int command_apps(client_t *client, const char *needle)
   return 0;
 }
 
-// Accepts an app id or a title, so the same value works in scripts and by hand.
 static bool resolve_app(const client_t *client, const host_entry_t *host, const char *needle,
                         app_entry_t *out, char *error, size_t error_size)
 {
@@ -379,7 +365,6 @@ static int command_start(client_t *client, const char *verb, const char *needle,
     return fail(error);
   }
 
-  // Machine-readable so the streaming layer can consume it directly.
   printf("app_id=%s\n", app.id);
   printf("app_title=%s\n", app.title);
   printf("mode=%dx%dx%d\n", options.stream.width, options.stream.height, options.stream.fps);
@@ -551,8 +536,6 @@ static int command_cancel(client_t *client, const char *needle)
     return fail(error);
   }
 
-  // Sunshine answers /cancel with 200 even when it can't end the session, so the
-  // host's own report is the only trustworthy confirmation.
   if (!sunshine_server_info(&client->identity, host, &info, error, sizeof(error))) {
     return fail(error);
   }
@@ -566,9 +549,6 @@ static int command_cancel(client_t *client, const char *needle)
 
 #endif
 
-// Serves the Moonlight control endpoints until interrupted. Video does not flow
-// yet: the session lifecycle is answered here so a client can complete /launch and
-// be told where to dial.
 static int command_serve(char *error, size_t error_size)
 {
   server_identity_t identity;
@@ -579,18 +559,15 @@ static int command_serve(char *error, size_t error_size)
   server_config_t config;
   memset(&config, 0, sizeof(config));
   gethostname(config.hostname, sizeof(config.hostname) - 1);
-  // The client parses this with strtol and chooses its handshake from the result, so
-  // it has to be a Moonlight-compatible quad rather than our own version string. Our
-  // identity travels in GfeVersion instead.
+
   snprintf(config.version, sizeof(config.version), "%s", kServeAppVersion);
   snprintf(config.address, sizeof(config.address), "127.0.0.1");
   config.http_port = kServeHttpPort;
   config.https_port = kServeHttpsPort;
   config.rtsp_port = kServeRtspPort;
-  // RTSP message encryption (rtspenc://) is not implemented, so the session URL
-  // advertises rtsp:// and the client sends plain RTSP messages.
+
   config.rtsp_plain = true;
-  config.codec_mode_support = 3;  // H.264 | HEVC
+  config.codec_mode_support = 3;
 
   server_t server;
   server_init(&server, &config);
@@ -598,8 +575,6 @@ static int command_serve(char *error, size_t error_size)
     return fail("cannot register the desktop app");
   }
 
-  // Two listeners, like Sunshine: plain HTTP for /serverinfo, which is how a
-  // client discovers the HTTPS port, and the encrypted port for everything else.
   transport_config_t plain_config;
   memset(&plain_config, 0, sizeof(plain_config));
   plain_config.port = config.http_port;
@@ -641,8 +616,6 @@ static int command_serve(char *error, size_t error_size)
     return fail(error);
   }
 
-  // The client aborts the session if it cannot open the control channel, so this
-  // listener has to exist before any client connects, not when one does.
   control_stream_config_t control_config;
   memset(&control_config, 0, sizeof(control_config));
   control_config.port = kServeControlPort;
@@ -675,14 +648,8 @@ static int command_serve(char *error, size_t error_size)
     struct timeval timeout = {0, 20000};
     int ready = select(highest + 1, &readable, NULL, NULL, &timeout);
 
-    // ENet owns its own socket, so it is serviced every pass rather than through
-    // select. A short wait keeps this loop responsive to RTSP and HTTP at the same
-    // time as the control channel's keepalives.
     control_stream_service(control, 0);
 
-    // A client that disappears without /cancel would otherwise keep receiving frames.
-    // The control channel only comes up after PLAY, so a peer is required to have been
-    // seen once: otherwise the first pass would stop the video it just started.
     if (control_stream_has_peer(control)) {
       g_control_peer_seen = true;
     }
@@ -715,7 +682,7 @@ static int command_serve(char *error, size_t error_size)
       void *connection = NULL;
       if (transport_accept_ready(listeners[index].transport, &stream, &connection, error,
                                  error_size) != TRANSPORT_ACCEPTED) {
-        // A dropped peer or a failed handshake is routine; keep serving.
+
         log_warn("accept: %s", error);
         continue;
       }
@@ -748,8 +715,14 @@ int main(int argc, char **argv)
     usage(stdout);
     return 0;
   }
-  // Answered before any logging setup, so `terminal-rdp version` works even when
-  // the log directory cannot be created.
+
+  if (strcmp(command, "encoders") == 0) {
+    char report[MAIN_ERROR_SIZE];
+    report[0] = '\0';
+    encoder_describe(report, sizeof(report));
+    fputs(report, stdout);
+    return 0;
+  }
   if (strcmp(command, "version") == 0 || strcmp(command, "--version") == 0) {
     printf("%s\n", terminal_rdp_id());
     return 0;
@@ -760,9 +733,7 @@ int main(int argc, char **argv)
     return 1;
   }
 #ifndef TERMINAL_RDP_SERVE_ONLY
-  // Client commands accept --plain-http too, so a test server can be exercised
-  // without TLS on platforms that have no TLS server. It is consumed here because the
-  // per-command parsers reject flags they do not know.
+
   for (int index = 2; index < argc; index++) {
     if (strcmp(argv[index], "--plain-http") == 0 && strcmp(command, "serve") != 0) {
       sunshine_set_plain_http(true);

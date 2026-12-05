@@ -11,8 +11,6 @@
 #include <time.h>
 #include <unistd.h>
 
-// Enough history to diagnose a session without letting a long-running stream
-// fill the disk.
 static const off_t kMaxLogBytes = 4 * 1024 * 1024;
 static const int kTimestampSize = 32;
 static const int kMessageSize = 2048;
@@ -34,8 +32,7 @@ static void rotate_if_large(const char *path)
   if (written <= 0 || (size_t)written >= sizeof(previous)) {
     return;
   }
-  // A failed rotation is not fatal: the log keeps growing, which is better than
-  // losing messages.
+
   if (rename(path, previous) != 0) {
     fprintf(stderr, "log: cannot rotate %s: %s\n", path, strerror(errno));
   }
@@ -163,9 +160,7 @@ void log_message(log_level_t level, const char *format, ...)
     fprintf(g_log_file, "%s %-5s %s\n", timestamp, log_level_name(level), message);
     fflush(g_log_file);
   }
-  // Errors and warnings must be visible in the pane even while a frame is on
-  // screen; anything chattier belongs in the file so it cannot scribble over the
-  // stream.
+
   if (g_echo || g_log_file == NULL || level <= LOG_LEVEL_WARN) {
     fprintf(stderr, "%s %-5s %s\n", timestamp, log_level_name(level), message);
   }

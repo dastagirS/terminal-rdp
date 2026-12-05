@@ -1,7 +1,3 @@
-// Minimal HTTP/1.1 server side: enough for the Moonlight control endpoints and no
-// more. Requests are read into a fixed buffer, capped so a peer cannot exhaust the
-// process, and one request is answered per call.
-
 #include "http_server.h"
 
 #include <stdio.h>
@@ -29,8 +25,6 @@ static const char *status_text(int status)
   }
 }
 
-// Reads until the end of the header block, which is what these endpoints need:
-// they take no request bodies.
 static ssize_t read_request(const byte_stream_t *stream, char *buffer, size_t capacity)
 {
   size_t filled = 0;
@@ -50,8 +44,7 @@ static ssize_t read_request(const byte_stream_t *stream, char *buffer, size_t ca
 
 static bool wants_keep_alive(const char *request)
 {
-  // Case-insensitive search for the only header that changes the connection
-  // lifetime here.
+
   for (const char *cursor = request; *cursor != '\0'; cursor++) {
     if (strncasecmp(cursor, "connection:", 11) == 0) {
       const char *value = cursor + 11;
@@ -76,8 +69,6 @@ http_server_result_t http_server_handle_one(server_t *server, const byte_stream_
   }
   request_buffer[received] = '\0';
 
-  // Only the request line matters here; the headers carry no information these
-  // endpoints use beyond keep-alive.
   char line[kMaxRequestBytes];
   snprintf(line, sizeof(line), "%s", request_buffer);
   char *end_of_line = strstr(line, "\r\n");

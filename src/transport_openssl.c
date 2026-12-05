@@ -1,9 +1,3 @@
-// TLS listener on OpenSSL, for the Linux host that actually serves streams.
-//
-// Only the Linux build compiles the real implementation. The stub below keeps the
-// dispatcher honest on macOS, where serve is not a target and TLS is not available
-// without either OpenSSL or keychain-backed identities.
-
 #include <stdio.h>
 
 #include "transport.h"
@@ -33,8 +27,7 @@ typedef struct {
 
 typedef struct {
   int fd;
-  // The local address the client reached us on, and the client's own address, both
-  // captured at accept time.
+
   char local_address[INET_ADDRSTRLEN];
   char peer_address[INET_ADDRSTRLEN];
   SSL *session;
@@ -105,8 +98,6 @@ bool tls_transport_open(const transport_config_t *config, transport_backend_t *b
   }
   listener->listen_fd = -1;
 
-  // OpenSSL 1.1 and later initialise themselves; the explicit init calls are
-  // deprecated in 3.0 and the build treats deprecations as errors.
   ERR_clear_error();
   listener->context = SSL_CTX_new(TLS_server_method());
   if (listener->context == NULL) {
@@ -115,7 +106,7 @@ bool tls_transport_open(const transport_config_t *config, transport_backend_t *b
     tls_destroy(listener);
     return false;
   }
-  // 1.2 is the floor Moonlight clients use and what Sunshine negotiates.
+
   SSL_CTX_set_min_proto_version(listener->context, TLS1_2_VERSION);
   if (SSL_CTX_use_certificate_chain_file(listener->context, config->certificate_path) != 1) {
     log_ssl_error("cannot load the certificate");
@@ -194,8 +185,6 @@ static transport_accept_result_t tls_accept(void *implementation, byte_stream_t 
   }
   session->fd = fd;
 
-  // getsockname on the accepted socket reports the address the client dialed, so
-  // the session URL points at that same address rather than at a guess.
   struct sockaddr_in local;
   socklen_t local_length = sizeof(local);
   if (getsockname(fd, (struct sockaddr *)&local, &local_length) == 0) {
@@ -224,7 +213,6 @@ static transport_accept_result_t tls_accept(void *implementation, byte_stream_t 
   }
   SSL_set_fd(session->session, fd);
 
-  // The handshake happens here, so the HTTP layer only ever sees plain bytes.
   if (SSL_accept(session->session) != 1) {
     log_ssl_error("tls handshake failed");
     snprintf(error, error_size, "tls handshake failed");

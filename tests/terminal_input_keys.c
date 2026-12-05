@@ -1,9 +1,3 @@
-// Terminal input parser tests.
-//
-// These assert the translations that are otherwise only visible by watching a
-// remote desktop react: which key a byte becomes, how a mouse cell maps into the
-// frame, and whether Ctrl+] ends the session. No host and no terminal involved.
-
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -246,7 +240,7 @@ int main(void)
     sink.context = &recorder;
     char error[128];
     input_t *input = input_create(sink, error, sizeof(error));
-    // Column 2 row 2 of a 4x4 grid over 400x400 px: the cell centre is (150,150).
+
     feed(input, &recorder, "\033[<0;2;2M", &viewport);
     check(recorder.count == 2, "mouse press yields a button and a position");
     check(recorder.events[0].kind == EVENT_BUTTON && recorder.events[0].button == 1 &&
@@ -303,8 +297,7 @@ int main(void)
     sink.context = &recorder;
     char error[128];
     input_t *input = input_create(sink, error, sizeof(error));
-    // Outside the frame: no position, because clamping would stick the pointer to
-    // the frame edge.
+
     input_viewport_t letterboxed = viewport;
     letterboxed.image_y = 100;
     letterboxed.image_height = 100;
@@ -345,7 +338,7 @@ int main(void)
     sink.context = &recorder;
     char error[128];
     input_t *input = input_create(sink, error, sizeof(error));
-    // Split across reads, as a tty would deliver it.
+
     feed(input, &recorder, "\033[", &viewport);
     check(recorder.count == 0, "a partial sequence produces nothing yet");
     feed(input, &recorder, "A", &viewport);
@@ -375,7 +368,7 @@ int main(void)
     sink.context = &recorder;
     char error[128];
     input_t *input = input_create(sink, error, sizeof(error));
-    // Terminal replies to our own probes must not reach the host.
+
     feed(input, &recorder, "\033[4;384;640t\033[6;16;8t", &viewport);
     check(recorder.count == 0, "query replies are ignored");
     input_destroy(input);

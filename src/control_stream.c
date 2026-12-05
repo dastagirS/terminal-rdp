@@ -10,8 +10,6 @@
 
 #include "log.h"
 
-// The client opens this many channels; a host must offer at least as many or the
-// connect is rejected.
 enum { kChannelCount = 0x30, kPeerCount = 1, kMaxServiceWaitMs = 1 };
 
 struct control_stream {
@@ -43,8 +41,6 @@ control_stream_t *control_stream_create(const control_stream_config_t *config, c
     return NULL;
   }
 
-  // This ENet carries a sockaddr, so the wildcard comes from an empty sockaddr_in
-  // rather than from an address constant.
   struct sockaddr_in any;
   memset(&any, 0, sizeof(any));
   any.sin_family = AF_INET;
@@ -57,14 +53,12 @@ control_stream_t *control_stream_create(const control_stream_config_t *config, c
     free(stream);
     return NULL;
   }
-  // enet_address_set_port takes the port in host order in this fork, matching how the
-  // client calls it.
+
   enet_address_set_port(&address, config->port);
 
   stream->host = enet_host_create(AF_INET, &address, kPeerCount, kChannelCount, 0, 0);
   if (stream->host == NULL) {
-    // The usual cause is another process already holding the port, which the caller
-    // has to know about because the session cannot start without it.
+
     snprintf(error, error_size, "cannot listen for control on udp port %u", config->port);
     free(stream);
     return NULL;
@@ -80,8 +74,7 @@ int control_stream_service(control_stream_t *stream, int timeout_ms)
     return -1;
   }
   if (timeout_ms > kMaxServiceWaitMs) {
-    // Short waits only: the caller owns the pacing loop for video, and a long wait
-    // here would delay the frames that actually matter.
+
     timeout_ms = kMaxServiceWaitMs;
   }
 
@@ -95,8 +88,7 @@ int control_stream_service(control_stream_t *stream, int timeout_ms)
         break;
       case ENET_EVENT_TYPE_RECEIVE:
         stream->packets_received++;
-        // Dropping the payload is deliberate: no control message changes what this
-        // server sends yet, and ENet's own pings are handled below it.
+
         enet_packet_destroy(event.packet);
         break;
       case ENET_EVENT_TYPE_DISCONNECT:

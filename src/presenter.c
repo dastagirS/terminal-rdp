@@ -1,10 +1,3 @@
-// Kitty-graphics presenter.
-//
-// Frames arrive as CVPixelBuffers, get scaled to the terminal's pixel area with
-// vImage, compressed with zlib and shipped as `\033_Ga=T,f=24,o=z` escapes in
-// 4096-character chunks. Nothing here creates a window: the image is placed at
-// the cursor with C=1, so successive frames replace each other in place.
-
 #include "presenter.h"
 
 #include "log.h"
@@ -27,8 +20,6 @@
 #define PROBE_TIMEOUT_MS 200
 #define ZLIB_LEVEL 1
 
-// Set by SIGWINCH: the pane changed size and the destination rectangle has to be
-// recomputed before the next frame.
 static volatile sig_atomic_t g_resize_pending;
 
 static void handle_resize_signal(int signal_number)
@@ -37,9 +28,6 @@ static void handle_resize_signal(int signal_number)
   g_resize_pending = 1;
 }
 
-// The terminal's replies arrive on stdin. Leaving the tty in canonical mode with
-// echo on makes those replies show up as text in the pane, so raw mode is held
-// from the first query until the presenter is torn down.
 static struct termios g_saved_termios;
 static bool g_raw_active;
 
@@ -96,14 +84,10 @@ struct presenter {
   size_t encoded_capacity;
   unsigned char *escape;
   size_t escape_capacity;
-  // Kitty only answers when asked: q=2 suppresses everything but errors, which is
-  // what a stream wants. The self-test asks for acknowledgements so it can prove
-  // the terminal parsed the frames.
+
   int quiet_level;
   struct sigaction previous_resize;
 
-  // Retained so a resize can be painted immediately instead of waiting for the
-  // host to produce another frame.
   CVPixelBufferRef last_frame;
 };
 
@@ -115,16 +99,13 @@ static void fill_geometry_from_ioctl(presenter_geometry_t *geometry)
   }
   geometry->columns = size.ws_col;
   geometry->rows = size.ws_row;
-  // ws_xpixel/ws_ypixel are frequently zero on macOS terminals.
+
   if (size.ws_xpixel > 0 && size.ws_ypixel > 0) {
     geometry->pixel_width = size.ws_xpixel;
     geometry->pixel_height = size.ws_ypixel;
   }
 }
 
-// Terminals answer two queries: CSI 4 ; height ; width t for the text area in
-// pixels and CSI 6 ; height ; width t for one cell. Kitty/Ghostty implement both;
-// anything else simply times out and we fall back to cell arithmetic.
 static bool probe_terminal_pixels(presenter_geometry_t *geometry)
 {
   if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
@@ -183,8 +164,6 @@ bool presenter_measure(presenter_geometry_t *geometry)
   memset(geometry, 0, sizeof(*geometry));
   fill_geometry_from_ioctl(geometry);
 
-  // A pane created by a split reports 80x24 until the window lays it out; asking
-  // the host for a mode based on that default would size the stream wrongly.
   const int settle_attempts = 6;
   for (int attempt = 0; attempt < settle_attempts; attempt++) {
     bool settled = geometry->columns != 80 || geometry->rows != 24;
@@ -215,7 +194,6 @@ presenter_t *presenter_create(presenter_scale_t scale, presenter_transport_t tra
   return presenter;
 }
 
-// Chooses the destination rectangle for a frame, plus the source crop COVER needs.
 typedef struct {
   int target_width;
   int target_height;
@@ -239,7 +217,7 @@ static frame_mapping_t compute_mapping(const presenter_t *presenter, int video_w
     area_width = geometry->cell_width * geometry->columns;
     area_height = geometry->cell_height * geometry->rows;
   }
-  // Without a usable area, send native frames and let the terminal clip.
+
   if (area_width <= 0 || area_height <= 0) {
     return mapping;
   }
@@ -254,8 +232,7 @@ static frame_mapping_t compute_mapping(const presenter_t *presenter, int video_w
   double scale_y = (double)area_height / (double)video_height;
 
   if (presenter->scale == PRESENTER_SCALE_COVER) {
-    // Scale so the smaller dimension covers the area, then crop the overflow
-    // from the centre: no distortion, no bars.
+
     double scale = scale_x > scale_y ? scale_x : scale_y;
     size_t crop_width = (size_t)((double)area_width / scale);
     size_t crop_height = (size_t)((double)area_height / scale);
@@ -274,10 +251,6 @@ static frame_mapping_t compute_mapping(const presenter_t *presenter, int video_w
     return mapping;
   }
 
-  // FIT fills the pane along the smaller ratio, so a zoomed pane gets a full-width
-  // frame with bars only where the aspect differs. Upscaling costs sharpness but
-  // keeps the whole desktop visible; refusing to upscale left a small frame
-  // floating in a large pane.
   double scale = scale_x < scale_y ? scale_x : scale_y;
   mapping.target_width = (int)((double)video_width * scale);
   mapping.target_height = (int)((double)video_height * scale);
@@ -316,7 +289,6 @@ bool presenter_begin(presenter_t *presenter, char *error, size_t error_size)
     return false;
   }
 
-  // Alternate screen keeps the conversation intact underneath the stream.
   struct sigaction resize_action;
   memset(&resize_action, 0, sizeof(resize_action));
   resize_action.sa_handler = handle_resize_signal;
@@ -400,7 +372,6 @@ static bool scale_frame(presenter_t *presenter, CVPixelBufferRef frame,
     return false;
   }
 
-
   size_t scaled_needed = (size_t)mapping->target_width * (size_t)mapping->target_height * 4;
   size_t rgb_needed = (size_t)mapping->target_width * (size_t)mapping->target_height * 3;
   if (!reserve(&presenter->scaled_bgra, &presenter->scaled_capacity, scaled_needed) ||
@@ -448,14 +419,9 @@ static double render_frame(presenter_t *presenter, CVPixelBufferRef frame)
 {
   double started = now_milliseconds();
 
-  // A resize changes the destination rectangle; re-read the terminal before
-  // mapping this frame. The pixel probe is skipped when the cell grid did not
-  // move, which keeps the common case to one ioctl.
   bool cells_changed = refresh_geometry(presenter, false);
   if (g_resize_pending || cells_changed) {
-    // The cached pixel area belongs to the old grid, so ask the terminal again.
-    // A pane created by a split starts at 80x24 and settles a moment later, which
-    // is why this cannot be a one-off probe at begin.
+
     g_resize_pending = 0;
     probe_terminal_pixels(&presenter->geometry);
   }
@@ -463,13 +429,10 @@ static double render_frame(presenter_t *presenter, CVPixelBufferRef frame)
   frame_mapping_t mapping =
       compute_mapping(presenter, (int)CVPixelBufferGetWidth(frame),
                       (int)CVPixelBufferGetHeight(frame));
-  // The rectangle the frame must occupy on screen, before any divisor: this is
-  // what the cell placement has to describe so the terminal can scale the
-  // reduced image back up to the same area.
+
   int display_width = mapping.target_width;
   int display_height = mapping.target_height;
-  // A divided image is placed by cell rectangle (centred); a full-size one is
-  // drawn from the home position.
+
   presenter->image_width = display_width;
   presenter->image_height = display_height;
   presenter->image_x = 0;
@@ -480,8 +443,7 @@ static double render_frame(presenter_t *presenter, CVPixelBufferRef frame)
     presenter->image_y = (presenter->geometry.pixel_height - display_height) / 2;
   }
   if (presenter->pixels_divisor > 1) {
-    // Draw at a fraction of the pane and let the terminal scale the image up to
-    // the cell grid, which is the only cheap way to cut per-frame cost.
+
     mapping.target_width = mapping.target_width / presenter->pixels_divisor;
     mapping.target_height = mapping.target_height / presenter->pixels_divisor;
   }
@@ -535,10 +497,7 @@ static double render_frame(presenter_t *presenter, CVPixelBufferRef frame)
     bool last = offset + chunk >= encoded_length;
     int header;
     if (first) {
-      // With a pixel divisor the image is smaller than the pane, so the cell
-      // rectangle is stated explicitly and the terminal scales it to fit. The
-      // rectangle is derived from the mapping, not from the whole grid: a
-      // letterboxed frame must keep its bars instead of being stretched.
+
       bool upscaled = presenter->pixels_divisor > 1;
       int place_columns = 0;
       int place_rows = 0;
@@ -662,7 +621,6 @@ void presenter_end(presenter_t *presenter)
   presenter->active = false;
 }
 
-// Ctrl+C during the self-test must still restore the terminal state.
 static volatile sig_atomic_t g_test_interrupted;
 
 static void handle_test_signal(int signal_number)
@@ -676,8 +634,6 @@ typedef struct {
   int responses;
 } kitty_replies_t;
 
-// Kitty answers on the tty's input side. The stream path suppresses replies with
-// q=2, so anything showing up here is an error the terminal is reporting.
 static void collect_kitty_replies(kitty_replies_t *replies)
 {
   char buffer[512];
@@ -689,8 +645,7 @@ static void collect_kitty_replies(kitty_replies_t *replies)
     for (ssize_t index = 0; index + 2 < bytes; index++) {
       if (buffer[index] == 0x1B && buffer[index + 1] == '_' && buffer[index + 2] == 'G') {
         replies->responses++;
-        // An error reply carries a non-numeric message after the image id; OK is
-        // reported as a bare "OK".
+
         for (ssize_t scan = index + 3; scan < bytes; scan++) {
           if (buffer[scan] == 'E' && scan + 2 < bytes) {
             replies->errors++;
@@ -730,7 +685,7 @@ int presenter_run_test(int seconds, int fps, presenter_scale_t scale,
   enter_raw_mode();
   bool raw_enabled = g_raw_active;
   kitty_replies_t replies = {0, 0};
-  presenter->quiet_level = 0;  // ask the terminal to acknowledge every frame
+  presenter->quiet_level = 0;
 
   struct sigaction previous_interrupt;
   struct sigaction previous_terminate;
@@ -760,8 +715,7 @@ int presenter_run_test(int seconds, int fps, presenter_scale_t scale,
       for (int x = 0; x < video_width; x++) {
         unsigned char *pixel = row + (size_t)x * 4;
         if (noise) {
-          // Incompressible by construction, which is how a real desktop behaves for
-          // zlib: bars compress to almost nothing and would flatter the measurement.
+
           unsigned int state = ((unsigned int)y * 73856093u) ^ ((unsigned int)x * 19349663u) ^
                                ((unsigned int)frame_number * 83492791u);
           state ^= state >> 13;
@@ -806,7 +760,7 @@ int presenter_run_test(int seconds, int fps, presenter_scale_t scale,
   int target_height = 0;
   presenter_target_size(presenter, &target_width, &target_height);
   presenter_geometry_t geometry = presenter_geometry(presenter);
-  // Read the accumulated timings before the presenter is freed.
+
   double scale_ms = drawn > 0 ? presenter->scale_ms_total / (double)drawn : 0;
   double compress_ms = drawn > 0 ? presenter->compress_ms_total / (double)drawn : 0;
   presenter_destroy(presenter);
@@ -820,8 +774,7 @@ int presenter_run_test(int seconds, int fps, presenter_scale_t scale,
           geometry.rows, geometry.pixel_width, geometry.pixel_height, geometry.cell_width,
           geometry.cell_height, scale_ms, compress_ms, replies.responses, replies.errors);
   if (raw_enabled && replies.responses == 0) {
-    // No acknowledgement at all means the terminal is not speaking the protocol,
-    // which is worth failing on rather than reporting success.
+
     log_error("paint-test: terminal never acknowledged a frame");
     return 1;
   }

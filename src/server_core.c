@@ -1,11 +1,3 @@
-// Protocol answers for `terminal-rdp serve`.
-//
-// This file is the part a Moonlight client sees before any video flows: the
-// serverinfo document, the app list, and the launch/resume/cancel session
-// lifecycle. Everything here is pure string work on purpose, so the wire format
-// can be checked against the client's own parser in tests instead of against a
-// live Sunshine host.
-
 #include "server_core.h"
 
 #include <stdio.h>
@@ -13,15 +5,10 @@
 #include <string.h>
 #include <unistd.h>
 
-// getentropy lives in sys/random.h on both targets, and is not visible through
-// stdlib.h under a strict C standard.
 #include <sys/random.h>
 
-// Sunshine caps its advertised frame rate, so a client asking for more is told no
-// rather than silently streamed at a rate the encoder cannot hold.
 static const unsigned int kMaxFps = 240;
 
-// Reads one query parameter. The value is copied, so the caller can mutate it.
 static bool query_value(const char *query, const char *key, char *out, size_t out_size)
 {
   if (query == NULL || key == NULL || out == NULL || out_size == 0) {
@@ -65,7 +52,6 @@ static long query_long(const char *query, const char *key, long fallback)
   return value;
 }
 
-// "1280x720x60": width, height and frame rate in one parameter.
 static bool parse_mode(const char *text, int *width, int *height, int *fps)
 {
   int parsed_width = 0;
@@ -102,8 +88,7 @@ static bool is_hex_string(const char *text, size_t length)
 
 static bool random_bytes(unsigned char *out, size_t count)
 {
-  // getentropy is available on macOS and on Linux, which keeps the same code path
-  // for both serve targets.
+
   return getentropy(out, count) == 0;
 }
 
@@ -197,10 +182,6 @@ bool server_parse_request_line(const char *line, server_request_t *request)
   return true;
 }
 
-// A host can be reachable on several addresses at once, for example a LAN address
-// and a Tailscale one. The address the client actually used is the only one that is
-// guaranteed to work for the rest of the session, so it wins over any configured
-// value.
 static const char *advertised_address(const server_t *server, const char *local_address)
 {
   if (local_address != NULL && local_address[0] != '\0') {
@@ -209,8 +190,6 @@ static const char *advertised_address(const server_t *server, const char *local_
   return server->config.address;
 }
 
-// /serverinfo is the only document a client reads before pairing, so every field
-// the client parses has to be present, not just the ones this server cares about.
 static int handle_server_info(server_t *server, const char *local_address, char *body,
                               size_t body_size)
 {
@@ -265,7 +244,6 @@ static int handle_app_list(server_t *server, char *body, size_t body_size)
   return SERVER_STATUS_OK;
 }
 
-// /launch and /resume share the same request parameters and the same reply shape.
 static int start_session(server_t *server, const server_request_t *request,
                          const char *local_address, char *body, size_t body_size)
 {
@@ -297,8 +275,6 @@ static int start_session(server_t *server, const server_request_t *request,
     return SERVER_STATUS_BAD_REQUEST;
   }
 
-  // The rikey arrives from the client and encrypts the session, so it is echoed
-  // back into the URL the client dials rather than generated here.
   char rikey[33] = {0};
   unsigned int rikey_id = 0;
   if (query_value(request->query, "rikey", rikey, sizeof(rikey))) {
@@ -318,7 +294,7 @@ static int start_session(server_t *server, const server_request_t *request,
   }
 
   if (server->state == SERVER_STATE_STREAMING) {
-    // One session at a time, which is what Sunshine does with a single display.
+
     if (server->running_app_id != app->id) {
       server->rejected++;
       snprintf(body, body_size,
@@ -355,8 +331,7 @@ static int start_session(server_t *server, const server_request_t *request,
 
 static int cancel_session(server_t *server, char *body, size_t body_size)
 {
-  // Cancelling an idle server still reports success: the client retries this after
-  // a stream it thinks failed, and an error there would be noise.
+
   if (server->state == SERVER_STATE_STREAMING) {
     server->cancels++;
     server->state = SERVER_STATE_IDLE;

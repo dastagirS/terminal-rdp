@@ -126,7 +126,6 @@ static bool preference_to_file(const char *key, const char *path, mode_t mode)
   return ok;
 }
 
-
 bool identity_import(identity_t *identity, char *error, size_t error_size)
 {
   const char *home = getenv("HOME");
@@ -138,7 +137,7 @@ bool identity_import(identity_t *identity, char *error, size_t error_size)
   snprintf(identity->config_dir, sizeof(identity->config_dir), "%s/.config/terminal-rdp", home);
   char cert_dir[PATH_MAX];
   snprintf(cert_dir, sizeof(cert_dir), "%s/certs", identity->config_dir);
-  // Both levels, because a fresh HOME has no .config at all.
+
   if (!paths_make_directories(identity->config_dir, error, error_size) ||
       !paths_make_directories(cert_dir, error, error_size)) {
     return false;

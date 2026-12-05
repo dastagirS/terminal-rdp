@@ -7,14 +7,10 @@
 
 enum { kRequestMaxBytes = 8192, kBase64Chars = 4 };
 
-// H.264 Main profile, level 4.1: what the canned pattern is encoded with, and a level
-// every decoder the client supports can handle.
 static const char kProfileLevelIdMain[] = "4d0029";
 
 static const char kBase64Alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-// Finds a header by name, case-insensitively. The request line comes first, so the
-// scan starts after it and stops at the blank line.
 static bool header_value(const char *start, const char *end, const char *name, char *output,
                          size_t capacity)
 {
@@ -64,7 +60,7 @@ int rtsp_request_parse(const char *buffer, size_t length, rtsp_request_t *reques
   if (header_end != NULL) {
     header_length = (size_t)(header_end - buffer) + 4;
   } else {
-    // Bare LF endings are accepted, as the client's own parser does.
+
     const char *bare_end = strstr(buffer, "\n\n");
     if (bare_end == NULL) {
       if (strstr(buffer, "\r\n\r\n") == NULL && strchr(buffer, '\0') == NULL) {
@@ -75,7 +71,6 @@ int rtsp_request_parse(const char *buffer, size_t length, rtsp_request_t *reques
     header_length = (size_t)(bare_end - buffer) + 2;
   }
 
-  // Request line: METHOD target RTSP/1.0
   const char *line_end = strstr(buffer, "\r\n");
   if (line_end == NULL) {
     return -1;
@@ -123,7 +118,7 @@ int rtsp_request_parse(const char *buffer, size_t length, rtsp_request_t *reques
   }
   size_t needed = header_length + (size_t)request->content_length;
   if (length < needed) {
-    // The body is still arriving; the caller reads more before parsing again.
+
     return 0;
   }
   return (int)needed;
@@ -137,8 +132,7 @@ size_t rtsp_response_build(int status, const char *reason, const char *cseq,
     return 0;
   }
   size_t payload_length = payload == NULL ? 0 : strlen(payload);
-  // One write, headers then payload: the client parses whatever one read returns, so
-  // a DESCRIBE reply that arrives in two pieces can look like a reply with no body.
+
   int written = snprintf(output, capacity,
                          "RTSP/1.0 %d %s\r\n"
                          "CSeq: %s\r\n"
@@ -202,8 +196,7 @@ size_t rtsp_sdp_build(const char *sps_base64, const char *pps_base64, int width,
   if (sps_base64 == NULL || pps_base64 == NULL || output == NULL) {
     return 0;
   }
-  // The client picks its codec by scanning this text: the HEVC VPS prefix and the AV1
-  // rtpmap must be absent, or it would negotiate a format the server cannot produce.
+
   int written = snprintf(
       output, capacity,
       "v=0\r\n"

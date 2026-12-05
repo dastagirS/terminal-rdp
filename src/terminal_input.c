@@ -1,11 +1,3 @@
-// Terminal input to Moonlight input events.
-//
-// The terminal delivers keyboard as bytes and the mouse as cell coordinates inside
-// SGR sequences, so this file owns two translations: escape sequences to key
-// events, and cells to a position inside the painted frame. Nothing here touches
-// the network; events go through input_sink_t so the parser can be asserted in
-// tests without a host.
-
 #include "terminal_input.h"
 
 #include <stdint.h>
@@ -16,7 +8,6 @@
 
 #include "log.h"
 
-// Windows virtual key codes, because that is what the Moonlight protocol carries.
 static const short kVkBack = 0x08;
 static const short kVkTab = 0x09;
 static const short kVkReturn = 0x0D;
@@ -50,19 +41,14 @@ static const char kModifierShift = 0x01;
 static const char kModifierControl = 0x02;
 static const char kModifierAlt = 0x04;
 
-// Position events are normalised to a fixed reference plane, which keeps the
-// arithmetic independent of the host's resolution.
 static const int kReferenceSize = 32767;
 
-// Ctrl+] ends input capture: a control byte no keystroke needs, and the same
-// escape screen and tmux use.
 static const char kEscapeByte = 0x1D;
 
 enum { kSequenceCapacity = 64 };
 static const int kScrollStep = 120;
 enum { kMaxUtf8Bytes = 4 };
 
-// Kitty reports functional keys in the private use area.
 static const long kKittyEscape = 57344;
 static const long kKittyEnter = 57345;
 static const long kKittyTab = 57346;
@@ -111,8 +97,6 @@ static void send_keypress(input_t *input, short virtual_key, unsigned char modif
   emit_key(input, virtual_key, false, modifiers);
 }
 
-// The terminal sends the resulting character, not the physical key, so Shift has
-// to be reconstructed from the byte itself.
 static bool ascii_to_virtual_key(unsigned char byte, short *virtual_key, unsigned char *modifiers)
 {
   *modifiers = 0;
@@ -214,7 +198,6 @@ static bool ascii_to_virtual_key(unsigned char byte, short *virtual_key, unsigne
   return false;
 }
 
-// Maps a Kitty functional-key codepoint to a virtual key.
 static bool kitty_functional_key(long codepoint, short *virtual_key)
 {
   if (codepoint == kKittyEscape) {
@@ -253,9 +236,6 @@ static bool kitty_functional_key(long codepoint, short *virtual_key)
   return true;
 }
 
-// Turns the mouse cell coordinates into a position inside the frame. Cells are
-// reported, so the centre of the cell is used: it avoids the dead band a cell
-// origin would leave at the edges.
 static void handle_mouse(input_t *input, int buttons, int column, int row, bool release,
                          const input_viewport_t *viewport)
 {
@@ -288,8 +268,6 @@ static void handle_mouse(input_t *input, int buttons, int column, int row, bool 
   double pane_x = ((double)column - 0.5) * (double)viewport->pane_width / (double)viewport->columns;
   double pane_y = ((double)row - 0.5) * (double)viewport->pane_height / (double)viewport->rows;
 
-  // Outside the painted frame there is nothing to point at, and clamping there
-  // would make the pointer stick to the frame edge.
   if (pane_x < (double)viewport->image_x || pane_y < (double)viewport->image_y ||
       pane_x > (double)(viewport->image_x + viewport->image_width) ||
       pane_y > (double)(viewport->image_y + viewport->image_height)) {
@@ -315,7 +293,6 @@ static void handle_mouse(input_t *input, int buttons, int column, int row, bool 
   input->sink.position(input->sink.context, x, y, kReferenceSize, kReferenceSize);
 }
 
-// CSI ... ~ sequences carry digits before the tilde; the number selects the key.
 static short tilde_key(int number)
 {
   switch (number) {
@@ -402,15 +379,14 @@ static void handle_csi(input_t *input, const input_viewport_t *viewport)
       return;
     }
     if (codepoint >= 32 && codepoint < 127) {
-      // The kitty flags say what the user held; the character says what it produced.
-      // Shift can come from either, so they are combined rather than replaced.
+
       unsigned char character_modifiers = 0;
       if (ascii_to_virtual_key((unsigned char)codepoint, &virtual_key, &character_modifiers)) {
         send_keypress(input, virtual_key, (unsigned char)(modifiers | character_modifiers));
       }
       return;
     }
-    // Anything else is text the host should receive as text, not as a key code.
+
     char utf8[kMaxUtf8Bytes + 1];
     int length = 0;
     if (codepoint < 0x80) {
@@ -467,8 +443,7 @@ static void handle_csi(input_t *input, const input_viewport_t *viewport)
       send_keypress(input, kVkTab, kModifierShift);
       break;
     default:
-      // Terminal replies to our own queries (CSI 4t, CSI 6t, kitty graphics
-      // acknowledgements) arrive here too, so silence is correct.
+
       break;
   }
 }
@@ -515,7 +490,7 @@ static void handle_control_byte(input_t *input, unsigned char byte)
 {
   switch (byte) {
     case 0x00:
-      send_keypress(input, 'A', kModifierControl);  // Ctrl+Space
+      send_keypress(input, 'A', kModifierControl);
       break;
     case 0x08:
     case 0x7F:
@@ -563,7 +538,7 @@ static void feed_byte(input_t *input, unsigned char byte, const input_viewport_t
         }
         return;
       }
-      // Multi-byte UTF-8: collect the whole character, then send it as text.
+
       input->utf8[0] = (char)byte;
       input->utf8_length = 1;
       if ((byte & 0xE0) == 0xC0) {
@@ -587,7 +562,7 @@ static void feed_byte(input_t *input, unsigned char byte, const input_viewport_t
         input->state = PARSE_SS3;
         return;
       }
-      // A bare Escape: report it, then treat this byte as ordinary input.
+
       input->state = PARSE_NORMAL;
       send_keypress(input, kVkEscape, 0);
       feed_byte(input, byte, viewport);
@@ -597,7 +572,7 @@ static void feed_byte(input_t *input, unsigned char byte, const input_viewport_t
       if (input->sequence_length < (size_t)kSequenceCapacity - 1) {
         input->sequence[input->sequence_length++] = (char)byte;
       }
-      // Final bytes end the sequence; anything else is a parameter.
+
       if (byte >= 0x40 && byte <= 0x7E) {
         input->state = PARSE_NORMAL;
         handle_csi(input, viewport);
@@ -629,9 +604,7 @@ bool input_begin(input_t *input, char *error, size_t error_size)
 {
   (void)error;
   (void)error_size;
-  // All-motion tracking (1003) with SGR coordinates (1006); the kitty keyboard
-  // protocol with disambiguation is ignored by terminals that do not know it, so
-  // legacy bytes keep working unchanged.
+
   static const char kEnable[] = "\033[?1003h\033[?1006h\033[>1u";
   ssize_t written = write(STDOUT_FILENO, kEnable, sizeof(kEnable) - 1);
   if (written != (ssize_t)(sizeof(kEnable) - 1)) {
@@ -686,7 +659,7 @@ void input_feed(input_t *input, const char *bytes, size_t count, const input_vie
         }
         continue;
       }
-      // Truncated character: drop it rather than forward a broken sequence.
+
       log_debug("input: dropped a truncated UTF-8 sequence");
       input->utf8_length = 0;
       input->utf8_expected = 0;

@@ -1,15 +1,3 @@
-// Generates src/test_pattern.c: a short H.264 loop that the serve command streams
-// until real screen capture exists.
-//
-// Build and run on macOS with the same frameworks the client links:
-//   cc -O2 -framework VideoToolbox -framework CoreMedia -framework CoreVideo \
-//      -framework CoreFoundation tools/make_test_pattern.c -o /tmp/make_test_pattern
-//   /tmp/make_test_pattern > src/test_pattern.c
-//
-// The output is a build input, generated here because a real encoder is available
-// only on macOS and only the canned frames need it: the Linux server just replays
-// these bytes.
-
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -122,9 +110,6 @@ static void on_sample(void *output_ref_con, void *source_frame_ref_con, OSStatus
   g_sample_count++;
 }
 
-// A pattern that survives compression at a small size: dark background, a bright
-// bar that moves, and a block that changes colour every frame so a frozen decoder
-// is obvious on screen.
 static CVPixelBufferRef make_frame(int index)
 {
   CVPixelBufferRef frame = NULL;
@@ -142,7 +127,7 @@ static CVPixelBufferRef make_frame(int index)
   for (int y = 0; y < kHeight; y++) {
     unsigned char *row = base + (size_t)y * row_bytes;
     for (int x = 0; x < kWidth; x++) {
-      // BGRA. Vertical gradient, dark at the top.
+
       unsigned char value = (unsigned char)(20 + (y * 60) / kHeight);
       unsigned char blue = value;
       unsigned char green = (unsigned char)(value / 2);
@@ -153,8 +138,7 @@ static CVPixelBufferRef make_frame(int index)
         green = 255;
         red = 255;
       }
-      // A colour square that steps through the palette, so each frame differs even
-      // where the bar has not reached yet.
+
       if (x >= 40 && x < 360 && y >= 40 && y < 360) {
         blue = (unsigned char)((index * 37) % 256);
         green = (unsigned char)((index * 71) % 256);
@@ -171,8 +155,6 @@ static CVPixelBufferRef make_frame(int index)
   return frame;
 }
 
-// Converts one encoder output sample, whose NAL units are length-prefixed, into
-// Annex-B with a start code per NAL, adding the parameter sets to a keyframe.
 static unsigned char *to_annex_b(const unsigned char *data, size_t size, bool keyframe,
                                  size_t *out_size)
 {
@@ -262,7 +244,6 @@ int main(void)
     return 1;
   }
 
-  // Annex-B payloads, kept in one blob with an offset table.
   unsigned char **frames = calloc((size_t)g_sample_count, sizeof(*frames));
   size_t *sizes = calloc((size_t)g_sample_count, sizeof(*sizes));
   size_t total = 0;

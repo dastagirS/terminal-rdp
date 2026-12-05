@@ -1,11 +1,3 @@
-// Session handshake and video ingestion via moonlight-common-c.
-//
-// This ticket connects and drains frames. The renderer is a pull renderer that
-// completes every frame immediately, which exercises the real receive path
-// (encrypted control stream, encrypted RTSP, depacketisation, FEC) with no
-// decoder in the way. Decoding and painting arrive with the decoder/presenter
-// tickets.
-
 #include "stream.h"
 
 #include <signal.h>
@@ -25,16 +17,11 @@
 #include "memory.h"
 #include "presenter.h"
 
-// 1024 avoids MTU problems on paths where Moonlight's connection test would
-// otherwise choose a larger packet size. Bitrate travels over RTSP, not /launch.
 static const int kPacketSize = 1024;
 static const int kBitrateDefaultKbps = 5000;
 static const int kStatsIntervalSeconds = 2;
 static const long kPollSleepNanoseconds = 2 * 1000 * 1000;
-// Frames consumed per loop pass before painting. Consuming the whole backlog and
-// painting only the newest keeps latency bounded without ever dropping an encoded
-// frame: skipping one breaks the decoder's reference chain, and every frame after
-// it is then undecodable until a fresh keyframe arrives.
+
 static const int kMaxDrainPerPass = 16;
 
 typedef struct {
@@ -64,7 +51,7 @@ typedef struct {
   unsigned long long painted;
   unsigned long long coalesced;
   double paint_ms_total;
-  // Newest decoded frame, held until the loop paints it.
+
   CVPixelBufferRef pending_paint;
   double decode_ms_total;
   input_t *input;
@@ -75,8 +62,6 @@ typedef struct {
   struct timespec last_stats_time;
 } stream_state_t;
 
-// The callbacks carry no user pointer (that is the common-c API) and
-// LiStartConnection is not reentrant, so one session at a time is the contract.
 static stream_state_t g_stream;
 
 static double seconds_between(const struct timespec *from, const struct timespec *to)
@@ -184,8 +169,7 @@ static void on_decoded_frame(void *context, CVPixelBufferRef frame, uint64_t pre
   (void)presentation_time_us;
   stream_state_t *state = context;
   state->decoded++;
-  // Without a terminal there is nothing to paint into, and writing kitty escapes
-  // to a pipe would just corrupt the output.
+
   if (!state->painting || state->presenter == NULL) {
     return;
   }
@@ -233,8 +217,7 @@ static void print_progress(void)
     g_stream.paint_ms_at_last_stats = g_stream.paint_ms_total;
     return;
   }
-  // Interval deltas, not session averages: after a resize or a settings change a
-  // session average hides what is happening now.
+
   unsigned long long painted_now = g_stream.painted - g_stream.painted_at_last_stats;
   double paint_total_now = g_stream.paint_ms_total - g_stream.paint_ms_at_last_stats;
   double paint_ms = painted_now > 0 ? paint_total_now / (double)painted_now : 0;
@@ -286,9 +269,6 @@ static void print_summary(void)
   log_info("memory: footprint %.1f MB, peak %.1f MB", (double)memory_sample() / 1e6,
            (double)memory_footprint_peak_bytes() / 1e6);
 
-  // Control-plane cost, which is where connection setup time actually goes before
-  // any video arrives: DNS, TCP, TLS and HTTP are all measurable, the RTSP and
-  // video stages only report progress.
   http_timings_t timings;
   unsigned long long requests = 0;
   http_timings_summary(&timings, &requests);
@@ -331,9 +311,6 @@ static void restore_signal_handlers(const struct sigaction *previous_interrupt,
   sigaction(SIGTERM, previous_terminate, NULL);
 }
 
-// Fits the pane's aspect into a sane encoder box. The host renders at this size,
-// which is what keeps the frame edge-to-edge with neither crop nor bars: with a
-// matching aspect the FIT mapping lands exactly on the pane.
 static bool choose_pane_size(stream_request_t *request, int *pane_width, int *pane_height)
 {
   presenter_geometry_t geometry;
@@ -352,8 +329,6 @@ static bool choose_pane_size(stream_request_t *request, int *pane_width, int *pa
     return false;
   }
 
-  // Ask for the pane's own size so the stream is drawn 1:1: no upscaling blur,
-  // no aspect mismatch that would force a crop or bars. Only clamp exotic panes.
   const double max_width = 1920.0;
   const double max_height = 1920.0;
   double scale_x = max_width / (double)area_width;
@@ -412,8 +387,6 @@ static void on_input_text(void *context, const char *utf8)
 static const input_sink_t kMoonlightSink = {
     on_input_key, on_input_position, on_input_button, on_input_scroll, on_input_text, NULL};
 
-// Reads whatever the terminal has queued and forwards it. The tty is in raw mode
-// with VMIN 0, so this never blocks the frame loop.
 static void pump_input(const stream_options_t *options)
 {
   if (g_stream.input == NULL || g_stream.presenter == NULL || !options->input_enabled) {
@@ -455,8 +428,6 @@ static bool parse_rikey(const char *hex, unsigned char key[16])
   return true;
 }
 
-// The RI key id goes into the first four IV bytes big-endian, which is how
-// Moonlight derives the /launch rikeyid parameter back out of the IV.
 static void rikey_id_to_iv(unsigned int rikey_id, unsigned char iv[16])
 {
   memset(iv, 0, 16);
@@ -525,12 +496,10 @@ static int drain_frames(const stream_options_t *options)
     }
 
     if (polled) {
-      // Painting once per pass, from the newest decoded frame, is what keeps a
-      // burst of host frames from turning into a latency queue.
+
       paint_pending_frame();
     } else {
-      // No frame from the host: repaint the last one if the pane changed size.
-      // A static desktop produces no frames at all, so this is the common case.
+
       if (g_stream.painting && presenter_repaint(g_stream.presenter)) {
         LiRequestIdrFrame();
       }
@@ -578,8 +547,6 @@ int stream_run(const identity_t *identity, const host_entry_t *host, const app_e
              request.width, request.height);
   }
 
-  // Rejoining a session the host already considers ours keeps Sunshine from
-  // tearing down a stream someone else is watching.
   const char *verb = strcmp(info.current_game, app->id) == 0 ? "resume" : "launch";
   stream_session_t session;
   if (!sunshine_start_app(identity, host, verb, atoi(app->id), &request, 0, NULL, &session,
@@ -598,8 +565,7 @@ int stream_run(const identity_t *identity, const host_entry_t *host, const app_e
   configuration.packetSize = kPacketSize;
   configuration.streamingRemotely = STREAM_CFG_AUTO;
   configuration.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
-  // Only offer codecs the host says it can produce; a codec we advertise but the
-  // host cannot encode makes the RTSP ANNOUNCE fail instead of falling back.
+
   int supported_formats = 0;
   if ((info.codec_mode_support & SCM_MASK_H264) != 0 || info.codec_mode_support == 0) {
     supported_formats |= VIDEO_FORMAT_H264;
@@ -633,8 +599,7 @@ int stream_run(const identity_t *identity, const host_entry_t *host, const app_e
   server.address = host->address;
   server.serverInfoAppVersion = info.version;
   server.rtspSessionUrl = session.session_url;
-  // common-c refuses to start without a codec mask. Sunshine always reports one;
-  // H.264 is the safe assumption if a host does not.
+
   server.serverCodecModeSupport = info.codec_mode_support != 0 ? info.codec_mode_support : SCM_H264;
 
   DECODER_RENDERER_CALLBACKS video;
@@ -643,8 +608,7 @@ int stream_run(const identity_t *identity, const host_entry_t *host, const app_e
   video.start = on_video_start;
   video.stop = on_video_stop;
   video.cleanup = on_video_cleanup;
-  // Pull rendering means no submitDecodeUnit: common-c queues frames and we
-  // drain them at our own pace, which is what a terminal presenter needs.
+
   video.submitDecodeUnit = NULL;
   video.capabilities = CAPABILITY_PULL_RENDERER;
 
@@ -698,10 +662,9 @@ int stream_run(const identity_t *identity, const host_entry_t *host, const app_e
           log_info("input: mouse and keyboard forwarded; Ctrl+] ends the session");
         }
       }
-      // Nothing may be printed from here on: text written over the image area
-      // stays visible until the next frame repaints it.
+
     } else {
-      // Headless run: decode and report, but leave the terminal alone.
+
       log_info("no terminal to paint into (%s); decoding only", pipeline_error);
     }
   }
@@ -716,8 +679,7 @@ done:
     restore_signal_handlers(&previous_interrupt, &previous_terminate);
   }
   if (started) {
-    // LiGetEstimatedRttInfo and the RTP statistics are only valid between
-    // LiStartConnection and LiStopConnection, so read them first.
+
     print_summary();
     LiStopConnection();
   }
@@ -738,10 +700,6 @@ done:
   decoder_destroy(g_stream.decoder);
   g_stream.decoder = NULL;
 
-  // Sunshine keeps the app running after we disconnect unless told otherwise, so
-  // release only the session we created. The cancel is unconditional because the
-  // host reports no current game for a moment while it tears the stream down, and
-  // gating on that check leaves the app pinned.
   if (launched) {
     char cancel_error[MAX_TEXT * 2];
     if (!sunshine_cancel(identity, host, cancel_error, sizeof(cancel_error))) {

@@ -7,6 +7,7 @@ tests/terminal_input_keys
 tests/server_core
 tests/http_server
 tests/video_packet
+tests/encoder
 
 # Compiled objects and dependency files
 *.o

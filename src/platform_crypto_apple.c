@@ -1,15 +1,3 @@
-// moonlight-common-c's crypto interface, implemented on macOS system libraries.
-//
-// Upstream (vendor/moonlight-common-c/src/PlatformCrypto.c) requires either
-// OpenSSL or MbedTLS. Neither is part of macOS, so this file provides the same
-// Plt* symbols using CommonCrypto for AES blocks plus a small AES-GCM layer on
-// top. CommonCrypto's own GCM entry points are SPI and return kCCUnimplemented,
-// so the authenticated mode is built here from primitive AES blocks.
-//
-// Upstream's PLT_CRYPTO_CONTEXT carries an EVP_CIPHER_CTX pointer that only the
-// upstream implementation ever dereferences. It is reused here as an opaque
-// handle for our own cipher state, so no vendored header has to change.
-
 #include <CommonCrypto/CommonCryptor.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,8 +12,8 @@
 #define CTR_BLOCKS_PER_BATCH 64
 
 typedef struct {
-  CCCryptorRef stream;  // AES-CBC streaming state; NULL until first use
-  size_t buffered;      // bytes held inside the CBC cryptor, not yet emitted
+  CCCryptorRef stream;
+  size_t buffered;
 } AppleCipher;
 
 static uint32_t load_be32(const unsigned char *bytes)
@@ -49,8 +37,6 @@ static void store_be64(unsigned char *bytes, uint64_t value)
   }
 }
 
-// Encrypts whole AES blocks in ECB mode, which is the primitive GCM needs: the
-// caller never exposes ECB output as ciphertext, only as keystream or H.
 static bool aes_ecb_encrypt(const unsigned char *key, int key_length, const unsigned char *input,
                             size_t length, unsigned char *output)
 {
@@ -69,8 +55,6 @@ static bool aes_ecb_encrypt(const unsigned char *key, int key_length, const unsi
   return ok;
 }
 
-// x = x * y in GF(2^128) with GCM's bit ordering. Constant work per call; input
-// sizes here are single small control messages, not bulk data.
 static void ghash_multiply(unsigned char x[AES_BLOCK_SIZE], const unsigned char y[AES_BLOCK_SIZE])
 {
   unsigned char product[AES_BLOCK_SIZE] = {0};
@@ -139,8 +123,6 @@ static bool gcm_initial_counter(const unsigned char *iv, int iv_length,
     return false;
   }
 
-  // General case: J0 = GHASH(H, IV || zero padding || len(IV) in bits). The
-  // padding is implicit because ghash_update zero-fills its final partial block.
   memset(j0, 0, AES_BLOCK_SIZE);
   ghash_update(j0, h, iv, (size_t)iv_length);
   unsigned char lengths[AES_BLOCK_SIZE] = {0};
@@ -152,8 +134,6 @@ static bool gcm_initial_counter(const unsigned char *iv, int iv_length,
   return true;
 }
 
-// XORs data with the GCM keystream, starting one counter block past J0. In place
-// is allowed because the keystream is produced into a separate buffer.
 static bool gcm_apply_keystream(const unsigned char *key, int key_length,
                                 const unsigned char j0[AES_BLOCK_SIZE], unsigned char *data,
                                 size_t length)
@@ -189,8 +169,6 @@ static bool gcm_apply_keystream(const unsigned char *key, int key_length,
   return true;
 }
 
-// Writes the full 16-byte tag for ciphertext. Verification is a separate step so
-// encryption cannot silently depend on the caller's output buffer contents.
 static bool gcm_tag_bytes(const unsigned char *key, int key_length,
                           const unsigned char j0[AES_BLOCK_SIZE],
                           const unsigned char h[AES_BLOCK_SIZE], const unsigned char *ciphertext,
@@ -216,8 +194,6 @@ static bool gcm_tag_bytes(const unsigned char *key, int key_length,
   return true;
 }
 
-// Constant-time comparison: a timing-variable tag check would leak forgery
-// attempts to anyone who can inject control packets.
 static bool gcm_tag_matches(const unsigned char computed[GCM_TAG_MAX],
                             const unsigned char *tag, size_t tag_length)
 {
@@ -291,9 +267,6 @@ static bool cbc_stream(PPLT_CRYPTO_CONTEXT ctx, bool encrypting, int flags, unsi
   }
   cipher->buffered = (cipher->buffered + (size_t)input_length) % AES_BLOCK_SIZE;
 
-  // The cryptor runs without padding to match upstream's OpenSSL usage: callers
-  // either pre-pad (CIPHER_FLAG_PAD_TO_BLOCK_SIZE) or ask us to finish the block
-  // (CIPHER_FLAG_FINISH) with PKCS7 padding.
   if (flags & CIPHER_FLAG_FINISH) {
     if (encrypting) {
       unsigned char padding[AES_BLOCK_SIZE];
@@ -472,7 +445,7 @@ bool PltDecryptMessage(PPLT_CRYPTO_CONTEXT ctx, int algorithm, int flags,
     if (!gcm_hash_key(key, key_length, h) || !gcm_initial_counter(iv, iv_length, h, j0)) {
       return false;
     }
-    // Authenticate the ciphertext before releasing any plaintext.
+
     unsigned char computed[GCM_TAG_MAX];
     if (!gcm_tag_bytes(key, key_length, j0, h, input, (size_t)input_length, computed) ||
         !gcm_tag_matches(computed, tag, (size_t)tag_length)) {

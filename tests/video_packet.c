@@ -1,9 +1,3 @@
-// Checks the datagram layout against the field definitions the client parses with.
-//
-// The client is the authority here: RtpVideoQueue.c decodes these bytes and asserts
-// several invariants. A server that gets one byte wrong produces a session that
-// connects, reports stats, and shows nothing.
-
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -46,7 +40,7 @@ static unsigned int get_u16_be(const unsigned char *input)
 
 static void test_packet_count(void)
 {
-  // One packet has to hold the 8-byte frame header as well.
+
   size_t first_capacity = kPacketSize - VIDEO_NV_HEADER_SIZE - VIDEO_FRAME_HEADER_SIZE;
   size_t rest_capacity = kPacketSize - VIDEO_NV_HEADER_SIZE;
   check(video_packet_count(1, kPacketSize) == 1, "a tiny frame needs one packet");
@@ -60,7 +54,7 @@ static void test_packet_count(void)
             (kFrameBytes - first_capacity + rest_capacity - 1) / rest_capacity + 1,
         "the count follows the payload capacities");
   check(video_packet_count(0, kPacketSize) == 1, "an empty frame still needs one packet");
-  // A datagram with no room for a payload must be refused rather than looped over.
+
   check(video_packet_count(100, VIDEO_NV_HEADER_SIZE + VIDEO_FRAME_HEADER_SIZE) == 0,
         "a packet size with no payload room is refused");
 }
@@ -96,7 +90,7 @@ static void test_single_packet_frame(void)
   check(get_u32_be(output + 12) == 0, "extension bytes are zero");
 
   const unsigned char *nv = output + VIDEO_RTP_HEADER_SIZE;
-  // The client shifts the field right by 8, so index 7 arrives as 7 << 8.
+
   check(get_u32_le(nv) == (7u << 8), "stream packet index sits in the top 24 bits");
   check(get_u32_le(nv + 4) == 42, "frame index is little-endian");
   check((nv[8] & 0x1) != 0, "the packet carries picture data");

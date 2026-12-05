@@ -12,8 +12,6 @@ on:
         required: true
         type: string
 
-# Branch and pull request runs only build and test. Tag pushes and manual runs
-# also publish the two archives as a release.
 env:
   VERSION: ${{ github.event.inputs.version || github.ref_name }}
 
@@ -41,9 +39,6 @@ jobs:
             sleep 0.5
           done
 
-          # Responses are saved before they are searched: piping curl into grep -q
-          # lets grep exit on the match, which kills curl with SIGPIPE and takes the
-          # whole step down under pipefail.
           check() {
             local file=$1 pattern=$2
             grep -q "$pattern" "$file" || {
@@ -70,7 +65,6 @@ jobs:
       - name: Package
         run: |
           set -euo pipefail
-          # A pull request ref contains a slash, which cannot appear in a file name.
           version="$(printf '%s' "$VERSION" | tr '/' '-')"
           mkdir -p dist
           tar czf "dist/terminal-rdp-${version}-linux-x86_64.tar.gz" terminal-rdp README.md LICENSE
@@ -82,7 +76,6 @@ jobs:
           if-no-files-found: error
 
   macos-arm64:
-    # Apple silicon runner: the client half needs VideoToolbox and vImage.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -126,7 +119,6 @@ jobs:
         run: |
           set -euo pipefail
           assets=(dist/*.tar.gz dist/SHA256SUMS.txt)
-          # Re-running a release has to replace the archives, not fail on them.
           if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "release $VERSION exists, replacing its assets"
             gh release upload "$VERSION" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber

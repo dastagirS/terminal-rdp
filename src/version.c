@@ -1,6 +1,5 @@
 #include "version.h"
 
-// Supplied by the Makefile, from the release tag or from git describe.
 #ifndef TERMINAL_RDP_VERSION
 #define TERMINAL_RDP_VERSION "0.0.0-unknown"
 #endif

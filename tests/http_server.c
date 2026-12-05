@@ -1,8 +1,3 @@
-// HTTP framing tests for the serve side.
-//
-// The stream is an in-memory buffer pair, so the exact bytes a client would see can
-// be asserted without a socket, a certificate or a port.
-
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,7 +42,6 @@ static ssize_t memory_write(void *context, const void *buffer, size_t length)
   return (ssize_t)length;
 }
 
-// A write that always fails, to check the error path rather than the happy one.
 static ssize_t failing_write(void *context, const void *buffer, size_t length)
 {
   (void)context;
@@ -148,7 +142,6 @@ static void test_launch(server_t *server)
   check(strstr(memory.outgoing, expected) != NULL, "launch returns the RTSP URL");
   check(server->state == SERVER_STATE_STREAMING, "launch moved the server to streaming");
 
-  // Content-Length has to match the body byte for byte, or a client waits forever.
   const char *content_length = strstr(memory.outgoing, "Content-Length: ");
   check(content_length != NULL, "reply carries Content-Length");
   if (content_length != NULL) {

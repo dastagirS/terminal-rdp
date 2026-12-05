@@ -6,16 +6,10 @@
 
 #include "http.h"
 
-// Stereo: channel mask 0x3, two channels, per
-// SURROUNDAUDIOINFO_FROM_AUDIO_CONFIGURATION(AUDIO_CONFIGURATION_STEREO).
 static const unsigned int kSurroundAudioInfoStereo = (0x3u << 16) | 2u;
 
-// Asks for core protocol v1, which is what current Sunshine and GFE expect for
-// encrypted video and control streams.
 static const char *const kCoreVersion = "1";
 
-// Timeouts mirror Moonlight: an app can take minutes to come up (Steam Big
-// Picture in particular), while the control verbs are quick.
 static const long kTimeoutLaunchSeconds = 120;
 static const long kTimeoutControlSeconds = 30;
 
@@ -34,8 +28,6 @@ static bool reply_status_code(const char *xml, int *status)
   return true;
 }
 
-// Every reply is <root status_code="...">; a non-200 status arrives over HTTP 200,
-// so it has to be read out of the document rather than from the transport.
 static bool check_reply(const char *body, const char *what, char *error, size_t error_size)
 {
   int status = 0;
@@ -47,7 +39,6 @@ static bool check_reply(const char *body, const char *what, char *error, size_t 
     return true;
   }
 
-  // Sunshine puts the reason in an attribute; GFE used a child element.
   char message[MAX_TEXT] = {0};
   if (!xml_attribute(body, "status_message", message, sizeof(message))) {
     xml_tag_text(body, "status_message", 0, message, sizeof(message), NULL);
@@ -69,8 +60,7 @@ static bool https_request(const identity_t *identity, const host_entry_t *host, 
                           http_response_t *response, char *error, size_t error_size)
 {
   char url[SESSION_URL_MAX];
-  // An over-long query is reported rather than silently truncated, because a
-  // truncated launch request looks like a host-side rejection.
+
   const char *scheme = g_plain_http ? "http" : "https";
   int written = query[0] != '\0'
                     ? snprintf(url, sizeof(url), "%s://%s:%u/%s?%s", scheme, host->address,
@@ -86,7 +76,7 @@ static bool https_request(const identity_t *identity, const host_entry_t *host, 
       .url = url,
       .client_cert_path = identity->identity_cert_path,
       .client_key_path = identity->identity_key_path,
-      // A plain test host has no certificate to pin.
+
       .pinned_cert_path = g_plain_http ? NULL : host->server_cert_path,
       .timeout_seconds = timeout_seconds,
   };
@@ -109,7 +99,6 @@ bool sunshine_server_info(const identity_t *identity, const host_entry_t *host, 
     return false;
   }
 
-  // Plain HTTP: /serverinfo is pre-pairing and is what reveals the HTTPS port.
   const http_request_t request = {
       .url = url,
       .client_cert_path = NULL,
@@ -205,8 +194,6 @@ static void random_rikey(char *rikey, unsigned int *rikey_id)
   }
 }
 
-// Validates a caller-supplied key and lowercases it, so a key echoed back from a
-// previous launch request round-trips unchanged.
 static bool parse_rikey(const char *rikey, char *normalised)
 {
   size_t length = strlen(rikey);
@@ -257,8 +244,6 @@ bool sunshine_start_app(const identity_t *identity, const host_entry_t *host, co
     return false;
   }
 
-  // sops=0 keeps Sunshine from renegotiating the host's display mode; the mode is
-  // carried in "mode" and the bitrate is negotiated later over RTSP.
   char query[1024];
   int written = snprintf(query, sizeof(query),
                          "appid=%d&mode=%dx%dx%d&additionalStates=1&sops=0&rikey=%s&rikeyid=%u"

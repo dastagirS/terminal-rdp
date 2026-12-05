@@ -1,10 +1,3 @@
-// VideoToolbox decoding for the pull renderer.
-//
-// moonlight-common-c hands over decode units whose buffer list is Annex-B framed
-// (each NAL keeps its own start code), so each unit is rewritten into the
-// length-prefixed form VideoToolbox requires, and the parameter sets carried by
-// the keyframe build the format description.
-
 #include "decoder.h"
 
 #include "log.h"
@@ -33,22 +26,16 @@ struct decoder {
   unsigned char *parameter_set_storage[MAX_PARAMETER_SETS];
   int parameter_set_count;
 
-  // Two buffers: the Annex-B scan reads from raw and writes length-prefixed data
-  // into unit_buffer. Sharing one buffer is unsafe because replacing a 3-byte
-  // start code with a 4-byte length grows the output ahead of the read position.
   unsigned char *raw_buffer;
   size_t raw_capacity;
   unsigned char *unit_buffer;
   size_t unit_capacity;
 
-  // Set for the duration of one decoder_decode call; VideoToolbox keeps its own
-  // refCon, so the frame has to be routed back through the decoder.
   struct decoder *active;
   CVPixelBufferRef decoded_frame;
   bool failed;
 };
 
-// Returns the length of the Annex-B start code at data (3 or 4), or 0.
 static size_t start_code_length(const unsigned char *data, size_t size)
 {
   if (size >= 4 && data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] == 1) {
@@ -86,8 +73,6 @@ static void release_format(decoder_t *decoder)
   decoder->parameter_set_count = 0;
 }
 
-// Keyframes repeat the parameter sets. Rebuilding the decoder session every
-// keyframe would be wasteful, so only a genuine change replaces the format.
 static bool parameter_sets_match(decoder_t *decoder, PDECODE_UNIT unit)
 {
   int incoming = 0;
@@ -240,13 +225,6 @@ void decoder_destroy(decoder_t *decoder)
   free(decoder);
 }
 
-// Rewrites the unit's NALs as length-prefixed data. Returns the byte count, or 0
-// on failure.
-//
-// A single buffer entry can hold several NAL units (one packet may carry multiple
-// slices), so the whole unit is scanned for start codes rather than prefixing each
-// entry once. Start codes are 3 or 4 bytes and can straddle an entry boundary,
-// which is why the entries are concatenated first.
 static size_t serialize_unit(decoder_t *decoder, PDECODE_UNIT unit)
 {
   size_t raw_size = 0;
@@ -265,7 +243,7 @@ static size_t serialize_unit(decoder_t *decoder, PDECODE_UNIT unit)
     decoder->raw_buffer = grown;
     decoder->raw_capacity = raw_size;
   }
-  // Worst case: every NAL is tiny and every start code shrinks from 3 to 4 bytes.
+
   size_t output_capacity = raw_size + raw_size / 3 + 8;
   if (output_capacity > decoder->unit_capacity) {
     unsigned char *grown = realloc(decoder->unit_buffer, output_capacity);
@@ -282,8 +260,6 @@ static size_t serialize_unit(decoder_t *decoder, PDECODE_UNIT unit)
     offset += (size_t)entry->length;
   }
 
-  // Walk the raw stream: find a start code, note where the NAL starts, find the
-  // next start code, then emit that span with a 4-byte length in front of it.
   size_t written = 0;
   size_t cursor = 0;
   bool have_nal = false;
@@ -356,8 +332,7 @@ int decoder_decode(decoder_t *decoder, PDECODE_UNIT unit, decoder_frame_callback
   }
 
   if (decoder->session == NULL) {
-    // A non-keyframe before any parameter sets: the stream has to restart from a
-    // keyframe rather than decode blind.
+
     return DR_NEED_IDR;
   }
 
@@ -377,8 +352,6 @@ int decoder_decode(decoder_t *decoder, PDECODE_UNIT unit, decoder_frame_callback
     return DECODER_FATAL;
   }
 
-  // VideoToolbox wants real timing information; a timing-entry-free sample is
-  // rejected by the decoder even though CMSampleBufferCreateReady accepts it.
   CMSampleTimingInfo timing = {
       .duration = CMTimeMake(1, 1000000),
       .presentationTimeStamp = CMTimeMake((int64_t)unit->presentationTimeUs, 1000000),
@@ -396,9 +369,7 @@ int decoder_decode(decoder_t *decoder, PDECODE_UNIT unit, decoder_frame_callback
   decoder->decoded_frame = NULL;
   status = VTDecompressionSessionDecodeFrame(decoder->session, sample, 0, NULL, NULL);
   CFRelease(sample);
-  // Waiting here keeps decode ordered and lets the frame be handed back
-  // synchronously; the receive side is a separate thread, so it never blocks on
-  // this call.
+
   VTDecompressionSessionWaitForAsynchronousFrames(decoder->session);
 
   if (status != noErr) {

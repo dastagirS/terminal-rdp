@@ -17,7 +17,7 @@ enum {
   kResponseBufferBytes = 16384,
   kSdpBufferBytes = 4096,
   kSessionIdBytes = 32,
-  // A peer that stops mid-handshake must not hold the server forever.
+
   kReceiveTimeoutSeconds = 10,
   kStatusOk = 200,
   kStatusNotFound = 404,
@@ -67,7 +67,7 @@ static bool read_request(const byte_stream_t *stream, char *buffer, size_t capac
       return false;
     }
     if (consumed > 0) {
-      // Leftover bytes belong to a pipelined request, which this client never sends.
+
       *used = consumed;
       return true;
     }
@@ -183,9 +183,6 @@ static int handle_play(rtsp_server_t *server, const rtsp_request_t *request, cha
                                   capacity);
 }
 
-// One request per connection. moonlight-common-c opens a connection for each RTSP
-// method and reads until the server closes it, so keeping a connection open between
-// requests makes the client wait for its receive timeout on every single one.
 static bool serve_one_request(rtsp_server_t *server, const byte_stream_t *stream, char *error,
                               size_t error_size)
 {
@@ -203,8 +200,6 @@ static bool serve_one_request(rtsp_server_t *server, const byte_stream_t *stream
   }
   log_debug("rtsp: %s %s", request.method, request.target);
 
-  // The session id has to outlive the connection, because the client echoes it in
-  // requests that arrive on later connections.
   if (server->session_id[0] == '\0') {
     build_session_id(server->session_id, sizeof(server->session_id));
   }
@@ -270,7 +265,7 @@ rtsp_server_t *rtsp_server_create(const rtsp_server_config_t *config, char *erro
   memset(&transport_config, 0, sizeof(transport_config));
   transport_config.port = config->port;
   transport_config.plain = true;
-  // Plain is the protocol here, not a shortcut.
+
   transport_config.quiet_plain_warning = true;
 
   server->transport = transport_create(&transport_config, error, error_size);
@@ -302,8 +297,6 @@ int rtsp_server_service(rtsp_server_t *server, char *error, size_t error_size)
     return accepted == TRANSPORT_TIMEOUT ? 0 : -1;
   }
 
-  // A peer that stalls mid-handshake must not block the whole server, so the socket
-  // gets a receive timeout before the first read.
   struct timeval timeout;
   timeout.tv_sec = kReceiveTimeoutSeconds;
   timeout.tv_usec = 0;
@@ -328,7 +321,7 @@ void rtsp_server_stop_session(rtsp_server_t *server)
   }
   video_sender_destroy(server->sender);
   server->sender = NULL;
-  // The next client gets its own session id.
+
   server->session_id[0] = '\0';
 }
 

@@ -1,0 +1,69 @@
+name: portability
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  distro:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: debian-bookworm
+            image: debian:bookworm
+            install: apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev libcurl4-openssl-dev curl
+          - name: debian-trixie
+            image: debian:trixie
+            install: apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev libcurl4-openssl-dev curl
+          - name: ubuntu-2404
+            image: ubuntu:24.04
+            install: apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev libcurl4-openssl-dev curl
+          - name: fedora-latest
+            image: fedora:latest
+            install: dnf install -y gcc make openssl-devel libcurl-devel curl
+          - name: arch-latest
+            image: archlinux:latest
+            install: pacman -Syu --noconfirm gcc make openssl curl
+          - name: alpine-latest
+            image: alpine:latest
+            install: apk add --no-cache build-base openssl-dev curl-dev curl
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install the toolchain
+        run: ${{ matrix.install }}
+
+      - name: Build
+        run: make
+
+      - name: Test
+        run: make test
+
+      - name: Serve, and mint an identity without the openssl command
+        run: |
+          set -eu
+          export HOME=$(mktemp -d)
+          ./terminal-rdp serve --plain-http --log-file "$HOME/serve.log" &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 40); do
+            curl -sf --max-time 2 http://127.0.0.1:47989/serverinfo -o "$HOME/serverinfo.xml" && break
+            sleep 0.5
+          done
+          test -s "$HOME/.config/terminal-rdp/server.crt"
+          test -s "$HOME/.config/terminal-rdp/server.key"
+          test "$(stat -c %a "$HOME/.config/terminal-rdp/server.key")" = 600
+          grep -q SUNSHINE_SERVER_FREE "$HOME/serverinfo.xml"
+          grep -q "generated a self-signed identity" "$HOME/serve.log"
+
+      - name: Report the encoders this machine offers
+        run: ./terminal-rdp encoders

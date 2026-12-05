@@ -1,9 +1,3 @@
-// Chooses a listener implementation for one port.
-//
-// The choice lives in one place so the HTTP layer never learns whether its bytes
-// arrived over a socket or a TLS session, and so both backends can be built on
-// every platform.
-
 #include "transport.h"
 
 #include <stdio.h>

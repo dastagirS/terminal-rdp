@@ -1,9 +1,3 @@
-// Unencrypted listener over POSIX sockets.
-//
-// Moonlight clients require TLS on the control ports, so this exists for local
-// testing of the HTTP and session layers only. It logs a warning for that reason,
-// and the serve command reaches it only through an explicit flag.
-
 #include <errno.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -27,8 +21,7 @@ typedef struct {
 
 typedef struct {
   int fd;
-  // The local address the client reached us on, and the client's own address, both
-  // captured at accept time.
+
   char local_address[INET_ADDRSTRLEN];
   char peer_address[INET_ADDRSTRLEN];
 } plain_connection_t;
@@ -150,8 +143,6 @@ static transport_accept_result_t plain_accept(void *implementation, byte_stream_
   }
   plain->fd = fd;
 
-  // getsockname on the accepted socket reports the address the client dialed,
-  // which is the address it can reach again for the rest of the session.
   struct sockaddr_in local;
   socklen_t local_length = sizeof(local);
   if (getsockname(fd, (struct sockaddr *)&local, &local_length) == 0) {
