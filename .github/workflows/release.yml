@@ -36,20 +36,36 @@ jobs:
           ./terminal-rdp serve --log-file /tmp/serve.log &
           server_pid=$!
           trap 'kill $server_pid 2>/dev/null || true' EXIT
-          # The plain port answers /serverinfo and the TLS port answers the rest,
-          # mirroring Sunshine, so this covers the OpenSSL path end to end.
           for attempt in $(seq 1 40); do
             curl -sf --max-time 2 http://127.0.0.1:47989/serverinfo -o /tmp/serverinfo.xml && break
             sleep 0.5
           done
-          grep -q '<HttpsPort>47984</HttpsPort>' /tmp/serverinfo.xml
-          curl -sfk --max-time 5 https://127.0.0.1:47984/applist | tee /tmp/applist.xml | grep -q '<AppTitle>Desktop</AppTitle>'
+
+          # Responses are saved before they are searched: piping curl into grep -q
+          # lets grep exit on the match, which kills curl with SIGPIPE and takes the
+          # whole step down under pipefail.
+          check() {
+            local file=$1 pattern=$2
+            grep -q "$pattern" "$file" || {
+              echo "missing \"$pattern\" in $file:"
+              cat "$file"
+              return 1
+            }
+          }
+
+          check /tmp/serverinfo.xml '<HttpsPort>47984</HttpsPort>'
+          curl -sfk --max-time 5 https://127.0.0.1:47984/applist -o /tmp/applist.xml
+          check /tmp/applist.xml '<AppTitle>Desktop</AppTitle>'
           curl -sfk --max-time 5 \
             "https://127.0.0.1:47984/launch?appid=881448767&mode=1280x720x60&rikey=000102030405060708090a0b0c0d0e0f&rikeyid=7" \
-            | tee /tmp/launch.xml | grep -q 'rtspenc://127.0.0.1:48010'
-          curl -sf --max-time 5 http://127.0.0.1:47989/serverinfo | grep -q 'SUNSHINE_SERVER_BUSY'
-          curl -sfk --max-time 5 https://127.0.0.1:47984/cancel | grep -q 'status_code="200"'
-          curl -sf --max-time 5 http://127.0.0.1:47989/serverinfo | grep -q 'SUNSHINE_SERVER_FREE'
+            -o /tmp/launch.xml
+          check /tmp/launch.xml 'rtsp://127.0.0.1:48010'
+          curl -sf --max-time 5 http://127.0.0.1:47989/serverinfo -o /tmp/busy.xml
+          check /tmp/busy.xml 'SUNSHINE_SERVER_BUSY'
+          curl -sfk --max-time 5 https://127.0.0.1:47984/cancel -o /tmp/cancel.xml
+          check /tmp/cancel.xml 'status_code="200"'
+          curl -sf --max-time 5 http://127.0.0.1:47989/serverinfo -o /tmp/free.xml
+          check /tmp/free.xml 'SUNSHINE_SERVER_FREE'
           echo "smoke test passed"
       - name: Package
         run: |
