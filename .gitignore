@@ -8,6 +8,7 @@ tests/server_core
 tests/http_server
 tests/video_packet
 tests/encoder
+tests/update
 
 # Compiled objects and dependency files
 *.o

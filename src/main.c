@@ -10,6 +10,7 @@
 
 #include "http_server.h"
 #include "encoder.h"
+#include "update.h"
 #include "log.h"
 #include "control_stream.h"
 #include "rtsp_server.h"
@@ -67,6 +68,7 @@ static void usage(FILE *out)
           "Usage:\n"
           "  terminal-rdp serve [--plain-http]                  serve this desktop\n"
           "  terminal-rdp encoders                              report which video encoders work here\n"
+          "  terminal-rdp update                                install the newest release\n"
           "  terminal-rdp version                               print the version\n"
           "\n"
           "  --log-level L error, warn, info (default) or debug\n"
@@ -88,6 +90,7 @@ static void usage(FILE *out)
           "  terminal-rdp paint-test [--seconds N] [--fps N]    check kitty graphics, no host needed\n"
           "  terminal-rdp serve [--plain-http]                  host side: serve this desktop\n"
           "  terminal-rdp encoders                              report which video encoders work here\n"
+          "  terminal-rdp update                                install the newest release\n"
           "  terminal-rdp pair <host> <pin>                     not implemented yet\n"
           "  terminal-rdp version                               print the version\n"
           "\n"
@@ -549,6 +552,29 @@ static int command_cancel(client_t *client, const char *needle)
 
 #endif
 
+static int command_update(void)
+{
+  update_info_t info;
+  char error[MAIN_ERROR_SIZE];
+  error[0] = '\0';
+  if (!update_lookup_latest(&info, error, sizeof(error))) {
+    fprintf(stderr, "update: %s\n", error);
+    return 1;
+  }
+  if (!info.newer) {
+    printf("terminal-rdp %s is the newest release\n", info.current);
+    return 0;
+  }
+  printf("terminal-rdp %s -> %s\n", info.current, info.latest);
+  fflush(stdout);
+  if (!update_install(&info, true, error, sizeof(error))) {
+    fprintf(stderr, "update: %s\n", error);
+    return 1;
+  }
+  printf("installed %s; run terminal-rdp version to confirm\n", info.latest);
+  return 0;
+}
+
 static int command_serve(char *error, size_t error_size)
 {
   server_identity_t identity;
@@ -722,6 +748,9 @@ int main(int argc, char **argv)
     encoder_describe(report, sizeof(report));
     fputs(report, stdout);
     return 0;
+  }
+  if (strcmp(command, "update") == 0) {
+    return command_update();
   }
   if (strcmp(command, "version") == 0 || strcmp(command, "--version") == 0) {
     printf("%s\n", terminal_rdp_id());

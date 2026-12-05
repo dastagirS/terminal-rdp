@@ -48,9 +48,9 @@ written out.
 make test
 ```
 
-Five suites run on macOS: AES-GCM NIST vectors, a decode round trip, the terminal
-input parser, the control-plane replies, and the HTTP server. Linux runs the last
-two.
+Eight suites run on macOS: AES-GCM NIST vectors, a decode round trip, the terminal
+input parser, the control-plane replies, the HTTP server, the video packet layout,
+the encoder, and the updater. Linux runs the last four plus the control plane.
 
 ## Releases
 
@@ -81,6 +81,7 @@ terminal-rdp stream <host> <app> [--width --height --fps --bitrate --seconds
                                                     # connect, decode, paint, take input
 terminal-rdp serve [--plain-http]                   # host side: serve this machine
 terminal-rdp encoders                               # which video encoders work here
+terminal-rdp update                                 # install the newest release
 ```
 
 `<app>` is an id or an exact title. `launch` and `resume` print the handover to
@@ -281,6 +282,26 @@ per-phase times; those appear at `--verbose`. Once video flows, its health is th
 `rtt` and `fps` figures in the statistics line, not connection phases. Video is
 also UDP, so packet loss appears as coalesced frames and FEC counters, not as a
 failed phase.
+
+## Update
+
+```sh
+$ terminal-rdp update
+terminal-rdp 0.2.2 -> 0.2.3
+████████████████████  100%  171.0 KiB/171.0 KiB  1.2 MiB/s
+installed 0.2.3; run terminal-rdp version to confirm
+```
+
+`update` asks the GitHub release API for the newest tag, and does nothing when
+this binary is already at it. Otherwise it downloads the archive built for this
+platform, checks it against `SHA256SUMS.txt`, unpacks the binary and renames it
+over the running one, which is atomic and keeps the old file until the new one
+is complete. A directory this user cannot write reports `try running with sudo`
+instead of half-replacing anything.
+
+The bar redraws at most every 80 ms on a terminal and prints one line per 10% to
+a pipe. `libcurl` is loaded with `dlopen` for this command alone, so `serve`
+still runs on a machine with no curl library installed.
 
 ## Serve
 
