@@ -452,6 +452,7 @@ static void *nvenc_open(encoder_config_t config, char *error, size_t error_size)
     return NULL;
   }
   state->want_keyframe = true;
+  state->tuning = NV_ENC_TUNING_INFO_HIGH_QUALITY;
   log_info("encoder: nvenc via driver API %u.%u, %ux%u@%u, %u kbps", state->version.major,
            state->version.minor, state->width, state->height, state->fps, config.bitrate_kbps);
   return state;

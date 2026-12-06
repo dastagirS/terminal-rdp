@@ -101,20 +101,24 @@ build/$(WAYLAND_PROTOCOL_DIR)/%.o: $(WAYLAND_PROTOCOL_DIR)/%.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -MMD -MP -c -o $@ $<
 
+SENDER_TEST_LIBS := -lpthread
+
 DECODER_LIBS := -framework VideoToolbox -framework CoreMedia -framework CoreVideo \
                 -framework CoreFoundation
 
 ifeq ($(PLATFORM),Linux)
-test: tests/server_core tests/http_server tests/encoder tests/scale tests/update tests/video_packet
+test: tests/server_core tests/http_server tests/encoder tests/scale tests/update tests/video_packet \
+      tests/video_sender
 	./tests/server_core
 	./tests/http_server
 	./tests/encoder
 	./tests/scale
 	./tests/update
 	./tests/video_packet
+	./tests/video_sender
 else
 test: tests/crypto_vectors tests/decode_roundtrip tests/terminal_input_keys tests/server_core \
-      tests/http_server tests/encoder tests/scale tests/update tests/video_packet
+      tests/http_server tests/encoder tests/scale tests/update tests/video_packet tests/video_sender
 	./tests/crypto_vectors
 	./tests/decode_roundtrip
 	./tests/terminal_input_keys
@@ -124,6 +128,7 @@ test: tests/crypto_vectors tests/decode_roundtrip tests/terminal_input_keys test
 	./tests/scale
 	./tests/update
 	./tests/video_packet
+	./tests/video_sender
 endif
 
 tests/crypto_vectors: tests/crypto_vectors.c src/platform_crypto_apple.c
@@ -155,13 +160,16 @@ tests/scale: tests/scale.c src/scale.c
 tests/update: tests/update.c src/update.c src/update_http.c src/progress.c src/version.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^) $(UPDATE_TEST_LIBS)
 
+tests/video_sender: tests/video_sender.c src/video_sender.c
+	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^) -lpthread
+
 tests/video_packet: tests/video_packet.c src/video_packet.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^)
 
 clean:
 	rm -rf build terminal-rdp tests/crypto_vectors tests/decode_roundtrip tests/terminal_input_keys \
 	       tests/server_core tests/http_server tests/encoder tests/scale tests/update \
-	       tests/video_packet
+	       tests/video_packet tests/video_sender
 
 .PHONY: clean test
 

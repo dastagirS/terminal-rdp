@@ -36,6 +36,8 @@ void video_sender_destroy(video_sender_t *sender);
 
 bool video_sender_running(const video_sender_t *sender);
 
+bool video_sender_is_live(const video_sender_t *sender);
+
 uint64_t video_sender_frames_sent(const video_sender_t *sender);
 
 uint64_t video_sender_bytes_sent(const video_sender_t *sender);

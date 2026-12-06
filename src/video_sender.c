@@ -29,7 +29,12 @@ enum {
 
 static const int kPacketBufferBytes = 2048;
 
-enum { kLiveErrorMax = 256 };
+enum {
+  kLiveErrorMax = 256,
+  kEncodeWidthMin = 16,
+  kEncodeWidthMax = 7680,
+  kEncodeHeightMax = 4320,
+};
 
 struct video_sender {
   int fd;
@@ -111,7 +116,10 @@ static bool send_picture(video_sender_t *sender, const unsigned char *data, size
   return true;
 }
 
-static inline bool sender_is_live(const video_sender_t *sender) {
+bool video_sender_is_live(const video_sender_t *sender) {
+  if (sender == NULL) {
+    return false;
+  }
   return sender->capture != NULL && sender->encoder != NULL;
 }
 
@@ -120,7 +128,7 @@ static void *sender_thread(void *context)
   video_sender_t *sender = context;
   const test_pattern_frame_t *frames = test_pattern_frames();
   const int frame_count = test_pattern_frame_count();
-  if (!sender_is_live(sender) && frame_count <= 0) {
+  if (!video_sender_is_live(sender) && frame_count <= 0) {
     atomic_store(&sender->running, false);
     return NULL;
   }
@@ -161,7 +169,7 @@ static void *sender_thread(void *context)
       continue;
     }
 
-    if (sender_is_live(sender)) {
+    if (video_sender_is_live(sender)) {
       capture_frame_t picture;
       memset(&picture, 0, sizeof(picture));
       char live_error[kLiveErrorMax];
@@ -238,6 +246,13 @@ video_sender_t *video_sender_create(const video_sender_config_t *config, char *e
   sender->encode_width = (uint32_t)config->frame_width;
   sender->encode_height = (uint32_t)config->frame_height;
   if (sender->capture != NULL && sender->encoder != NULL) {
+    if (config->frame_width < kEncodeWidthMin || config->frame_width > kEncodeWidthMax ||
+        config->frame_height < kEncodeWidthMin || config->frame_height > kEncodeHeightMax) {
+      snprintf(error, error_size, "video: cannot encode %dx%d", config->frame_width,
+               config->frame_height);
+      free(sender);
+      return NULL;
+    }
     size_t scale_bytes = (size_t)config->frame_width * (size_t)config->frame_height * 4;
     sender->scaled = malloc(scale_bytes);
     if (sender->scaled == NULL) {
