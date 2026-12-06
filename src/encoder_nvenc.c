@@ -52,6 +52,7 @@ typedef struct {
   void *session;
   nvenc_api_version_t driver_version;
   bool driver_version_known;
+  NV_ENC_TUNING_INFO tuning;
   void *cuda_context;
   cuda_device_pointer_t device_memory[kNvencBufferMax];
   NV_ENC_REGISTERED_PTR registered[kNvencBufferMax];
@@ -148,8 +149,8 @@ static void read_driver_version(nvenc_state_t *state) {
   if (query == NULL || query(&reported) != NV_ENC_SUCCESS) {
     return;
   }
-  state->driver_version.major = reported & 0xFF;
-  state->driver_version.minor = reported >> kApiVersionMinorShift;
+  state->driver_version.major = reported >> 4;
+  state->driver_version.minor = reported & 0xF;
   state->driver_version_known = true;
 }
 
@@ -203,15 +204,41 @@ static bool nvenc_probe(char *reason, size_t reason_size) {
 
 static bool configure_encoder(nvenc_state_t *state, nvenc_api_version_t *version, char *error,
                               size_t error_size) {
+  static const NV_ENC_TUNING_INFO kTunings[] = {NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY,
+                                                NV_ENC_TUNING_INFO_LOW_LATENCY,
+                                                NV_ENC_TUNING_INFO_HIGH_QUALITY};
   NV_ENC_PRESET_CONFIG preset;
-  memset(&preset, 0, sizeof preset);
-  preset.version = struct_version(version, 5, true);
+  NVENCSTATUS status = NV_ENC_ERR_GENERIC;
+  bool preset_found = false;
+  for (size_t index = 0; index < sizeof kTunings / sizeof kTunings[0]; index++) {
+    memset(&preset, 0, sizeof preset);
+    preset.version = struct_version(version, 5, true);
+    if (state->api->nvEncGetEncodePresetConfigEx == NULL) {
+      break;
+    }
+    status = state->api->nvEncGetEncodePresetConfigEx(state->session, NV_ENC_CODEC_H264_GUID,
+                                                      NV_ENC_PRESET_P1_GUID, kTunings[index],
+                                                      &preset);
+    log_info("encoder: preset query with tuning %d answered %s", (int)kTunings[index],
+             status_text(status));
+    if (status == NV_ENC_SUCCESS) {
+      state->tuning = kTunings[index];
+      preset_found = true;
+      break;
+    }
+  }
 
-  NVENCSTATUS status =
-      state->api->nvEncGetEncodePresetConfigEx(state->session, NV_ENC_CODEC_H264_GUID,
-                                              NV_ENC_PRESET_P1_GUID,
-                                              NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, &preset);
-  if (status != NV_ENC_SUCCESS) {
+  if (!preset_found && state->api->nvEncGetEncodePresetConfig != NULL) {
+    memset(&preset, 0, sizeof preset);
+    preset.version = struct_version(version, 5, true);
+    status = state->api->nvEncGetEncodePresetConfig(state->session, NV_ENC_CODEC_H264_GUID,
+                                                    NV_ENC_PRESET_P1_GUID, &preset);
+    log_info("encoder: plain preset query answered %s", status_text(status));
+    preset_found = status == NV_ENC_SUCCESS;
+    state->tuning = NV_ENC_TUNING_INFO_HIGH_QUALITY;
+  }
+
+  if (!preset_found) {
     snprintf(error, error_size, "NVENC preset query failed: %s", status_text(status));
     return false;
   }
@@ -246,7 +273,7 @@ static bool configure_encoder(nvenc_state_t *state, nvenc_api_version_t *version
   initialize.frameRateNum = state->fps;
   initialize.frameRateDen = 1;
   initialize.enablePTD = 1;
-  initialize.tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
+  initialize.tuningInfo = state->tuning;
   initialize.bufferFormat = NV_ENC_BUFFER_FORMAT_NV12;
   initialize.encodeConfig = config;
 
