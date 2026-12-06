@@ -233,6 +233,20 @@ video_sender_t *video_sender_create(const video_sender_config_t *config, char *e
   sender->fd = -1;
   sender->fps = config->fps;
   sender->packet_size = config->packet_size;
+  sender->capture = config->capture;
+  sender->encoder = config->encoder;
+  sender->encode_width = (uint32_t)config->frame_width;
+  sender->encode_height = (uint32_t)config->frame_height;
+  if (sender->capture != NULL && sender->encoder != NULL) {
+    size_t scale_bytes = (size_t)config->frame_width * (size_t)config->frame_height * 4;
+    sender->scaled = malloc(scale_bytes);
+    if (sender->scaled == NULL) {
+      snprintf(error, error_size, "out of memory for the %dx%d scale buffer",
+               config->frame_width, config->frame_height);
+      free(sender);
+      return NULL;
+    }
+  }
 
   sender->fd = socket(AF_INET, SOCK_DGRAM, 0);
   if (sender->fd < 0) {
