@@ -213,6 +213,7 @@ static bool configure_encoder(nvenc_state_t *state, nvenc_api_version_t *version
   for (size_t index = 0; index < sizeof kTunings / sizeof kTunings[0]; index++) {
     memset(&preset, 0, sizeof preset);
     preset.version = struct_version(version, 5, true);
+    preset.presetCfg.version = struct_version(version, 9, true);
     if (state->api->nvEncGetEncodePresetConfigEx == NULL) {
       break;
     }
@@ -231,6 +232,7 @@ static bool configure_encoder(nvenc_state_t *state, nvenc_api_version_t *version
   if (!preset_found && state->api->nvEncGetEncodePresetConfig != NULL) {
     memset(&preset, 0, sizeof preset);
     preset.version = struct_version(version, 5, true);
+    preset.presetCfg.version = struct_version(version, 9, true);
     status = state->api->nvEncGetEncodePresetConfig(state->session, NV_ENC_CODEC_H264_GUID,
                                                     NV_ENC_PRESET_P1_GUID, &preset);
     log_info("encoder: plain preset query answered %s", status_text(status));
