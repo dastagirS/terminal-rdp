@@ -11,6 +11,7 @@ tests/video_packet
 tests/encoder
 tests/scale
 tests/update
+tests/video_sender
 
 # Compiled objects and dependency files
 *.o
