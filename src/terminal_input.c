@@ -305,7 +305,7 @@ static void handle_mouse(input_t *input, int buttons, int column, int row, bool 
     }
   }
 
-  if (!inside) {
+  if (!inside && !input->captured) {
     input->have_last = false;
     return;
   }
