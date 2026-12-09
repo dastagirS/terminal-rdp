@@ -147,6 +147,16 @@ input_inject_t *input_inject_open(int screen_width, int screen_height, char *err
   return inject;
 }
 
+static bool write_absolute(input_inject_t *inject, char *error, size_t error_size)
+{
+  if (!write_event(inject->fd, EV_ABS, ABS_X, inject->virtual_x) ||
+      !write_event(inject->fd, EV_ABS, ABS_Y, inject->virtual_y) || !write_sync(inject->fd)) {
+    snprintf(error, error_size, "input: cannot move the pointer: %s", strerror(errno));
+    return false;
+  }
+  return true;
+}
+
 static bool send_pointer_absolute(input_inject_t *inject, int x, int y, int width, int height,
                                   char *error, size_t error_size)
 {
@@ -171,16 +181,6 @@ static bool send_pointer_absolute(input_inject_t *inject, int x, int y, int widt
   inject->virtual_x = target_x;
   inject->virtual_y = target_y;
   return write_absolute(inject, error, error_size);
-}
-
-static bool write_absolute(input_inject_t *inject, char *error, size_t error_size)
-{
-  if (!write_event(inject->fd, EV_ABS, ABS_X, inject->virtual_x) ||
-      !write_event(inject->fd, EV_ABS, ABS_Y, inject->virtual_y) || !write_sync(inject->fd)) {
-    snprintf(error, error_size, "input: cannot move the pointer: %s", strerror(errno));
-    return false;
-  }
-  return true;
 }
 
 static bool send_pointer_move(input_inject_t *inject, int delta_x, int delta_y, char *error,
