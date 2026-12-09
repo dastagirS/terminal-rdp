@@ -368,6 +368,22 @@ static void on_input_position(void *context, int x, int y, int reference_width, 
   LiSendMousePositionEvent((short)x, (short)y, (short)reference_width, (short)reference_height);
 }
 
+static void on_input_relative(void *context, int delta_x, int delta_y)
+{
+  (void)context;
+  LiSendMouseMoveEvent((short)delta_x, (short)delta_y);
+}
+
+static void on_input_capture(void *context, bool captured)
+{
+  (void)context;
+  if (captured) {
+    log_info("input: mouse captured, Ctrl+Alt+Shift+Z releases it");
+  } else {
+    log_info("input: mouse released");
+  }
+}
+
 static void on_input_button(void *context, int button, bool down)
 {
   (void)context;
@@ -387,8 +403,9 @@ static void on_input_text(void *context, const char *utf8)
   LiSendUtf8TextEvent(utf8, (unsigned int)strlen(utf8));
 }
 
-static const input_sink_t kMoonlightSink = {
-    on_input_key, on_input_position, on_input_button, on_input_scroll, on_input_text, NULL};
+static const input_sink_t kMoonlightSink = {on_input_key,   on_input_position, on_input_relative,
+                                            on_input_capture, on_input_button, on_input_scroll,
+                                            on_input_text,  NULL};
 
 static void pump_input(const stream_options_t *options)
 {

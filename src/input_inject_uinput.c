@@ -21,8 +21,8 @@ enum {
 
 struct input_inject {
   int fd;
-  int screen_width;
-  int screen_height;
+  int virtual_x;
+  int virtual_y;
 };
 
 static bool write_event(int fd, int type, int code, int value)
@@ -141,8 +141,8 @@ input_inject_t *input_inject_open(int screen_width, int screen_height, char *err
     return NULL;
   }
   inject->fd = fd;
-  inject->screen_width = screen_width;
-  inject->screen_height = screen_height;
+  inject->virtual_x = kAbsoluteMaximum / 2;
+  inject->virtual_y = kAbsoluteMaximum / 2;
   log_info("input: virtual keyboard and pointer ready at %dx%d", screen_width, screen_height);
   return inject;
 }
@@ -168,8 +168,15 @@ static bool send_pointer_absolute(input_inject_t *inject, int x, int y, int widt
   if (target_y > kAbsoluteMaximum) {
     target_y = kAbsoluteMaximum;
   }
-  if (!write_event(inject->fd, EV_ABS, ABS_X, target_x) ||
-      !write_event(inject->fd, EV_ABS, ABS_Y, target_y) || !write_sync(inject->fd)) {
+  inject->virtual_x = target_x;
+  inject->virtual_y = target_y;
+  return write_absolute(inject, error, error_size);
+}
+
+static bool write_absolute(input_inject_t *inject, char *error, size_t error_size)
+{
+  if (!write_event(inject->fd, EV_ABS, ABS_X, inject->virtual_x) ||
+      !write_event(inject->fd, EV_ABS, ABS_Y, inject->virtual_y) || !write_sync(inject->fd)) {
     snprintf(error, error_size, "input: cannot move the pointer: %s", strerror(errno));
     return false;
   }
@@ -182,12 +189,21 @@ static bool send_pointer_move(input_inject_t *inject, int delta_x, int delta_y, 
   if (delta_x == 0 && delta_y == 0) {
     return true;
   }
-  if (!write_event(inject->fd, EV_REL, REL_X, delta_x) ||
-      !write_event(inject->fd, EV_REL, REL_Y, delta_y) || !write_sync(inject->fd)) {
-    snprintf(error, error_size, "input: cannot move the pointer: %s", strerror(errno));
-    return false;
+  inject->virtual_x += delta_x;
+  inject->virtual_y += delta_y;
+  if (inject->virtual_x < 0) {
+    inject->virtual_x = 0;
   }
-  return true;
+  if (inject->virtual_y < 0) {
+    inject->virtual_y = 0;
+  }
+  if (inject->virtual_x > kAbsoluteMaximum) {
+    inject->virtual_x = kAbsoluteMaximum;
+  }
+  if (inject->virtual_y > kAbsoluteMaximum) {
+    inject->virtual_y = kAbsoluteMaximum;
+  }
+  return write_absolute(inject, error, error_size);
 }
 
 static int button_code(int button)

@@ -47,6 +47,7 @@ static const char kEscapeByte = 0x1D;
 
 enum { kSequenceCapacity = 64 };
 static const int kScrollStep = 120;
+static const int kReleaseCaptureByte = 0x1A;
 enum { kMaxUtf8Bytes = 4 };
 
 static const long kKittyEscape = 57344;
@@ -82,6 +83,11 @@ struct input {
   size_t utf8_expected;
   bool exit_requested;
   bool button_down[3];
+  bool swallow_release[3];
+  bool captured;
+  bool have_last;
+  int last_x;
+  int last_y;
 };
 
 static void emit_key(input_t *input, short virtual_key, bool down, unsigned char modifiers)
@@ -236,25 +242,60 @@ static bool kitty_functional_key(long codepoint, short *virtual_key)
   return true;
 }
 
+bool input_mouse_captured(const input_t *input)
+{
+  return input->captured;
+}
+
+static void set_captured(input_t *input, bool captured)
+{
+  if (input->captured == captured) {
+    return;
+  }
+  input->captured = captured;
+  input->have_last = false;
+  if (input->sink.capture != NULL) {
+    input->sink.capture(input->sink.context, captured);
+  }
+}
+
 static void handle_mouse(input_t *input, int buttons, int column, int row, bool release,
                          const input_viewport_t *viewport)
 {
   if (viewport == NULL || viewport->pane_width <= 0 || viewport->pane_height <= 0 ||
-      viewport->columns <= 0 || viewport->rows <= 0) {
+      viewport->columns <= 0 || viewport->rows <= 0 || viewport->image_width <= 0 ||
+      viewport->image_height <= 0) {
     return;
   }
+
+  double pane_x = ((double)column - 0.5) * (double)viewport->pane_width / (double)viewport->columns;
+  double pane_y = ((double)row - 0.5) * (double)viewport->pane_height / (double)viewport->rows;
+  bool inside = pane_x >= (double)viewport->image_x && pane_y >= (double)viewport->image_y &&
+                pane_x <= (double)(viewport->image_x + viewport->image_width) &&
+                pane_y <= (double)(viewport->image_y + viewport->image_height);
 
   bool wheel = (buttons & 0x40) != 0;
   bool motion = (buttons & 0x20) != 0;
   int button_index = buttons & 0x03;
 
   if (wheel) {
-    if (!release && input->sink.scroll != NULL) {
+    if (inside && !release && input->sink.scroll != NULL) {
       input->sink.scroll(input->sink.context, button_index == 0 ? kScrollStep : -kScrollStep);
     }
   } else if (!motion && button_index < 3) {
     bool down = !release;
-    if (input->button_down[button_index] != down) {
+    if (input->swallow_release[button_index]) {
+      if (!down) {
+        input->swallow_release[button_index] = false;
+        input->button_down[button_index] = false;
+      }
+      return;
+    }
+    if (down && inside && !input->captured) {
+      input->swallow_release[button_index] = true;
+      input->button_down[button_index] = true;
+      set_captured(input, true);
+    } else if (input->button_down[button_index] != down) {
       input->button_down[button_index] = down;
       if (input->sink.button != NULL) {
         input->sink.button(input->sink.context, button_index + 1, down);
@@ -262,16 +303,28 @@ static void handle_mouse(input_t *input, int buttons, int column, int row, bool 
     }
   }
 
-  if (input->sink.position == NULL || viewport->image_width <= 0 || viewport->image_height <= 0) {
+  if (!inside) {
+    input->have_last = false;
     return;
   }
 
-  double pane_x = ((double)column - 0.5) * (double)viewport->pane_width / (double)viewport->columns;
-  double pane_y = ((double)row - 0.5) * (double)viewport->pane_height / (double)viewport->rows;
+  if (input->captured) {
+    if (input->have_last && input->sink.relative != NULL) {
+      int delta_x = (int)((pane_x - (double)input->last_x) * (double)kReferenceSize /
+                          (double)viewport->image_width);
+      int delta_y = (int)((pane_y - (double)input->last_y) * (double)kReferenceSize /
+                          (double)viewport->image_height);
+      if (delta_x != 0 || delta_y != 0) {
+        input->sink.relative(input->sink.context, delta_x, delta_y);
+      }
+    }
+    input->last_x = (int)pane_x;
+    input->last_y = (int)pane_y;
+    input->have_last = true;
+    return;
+  }
 
-  if (pane_x < (double)viewport->image_x || pane_y < (double)viewport->image_y ||
-      pane_x > (double)(viewport->image_x + viewport->image_width) ||
-      pane_y > (double)(viewport->image_y + viewport->image_height)) {
+  if (input->sink.position == NULL) {
     return;
   }
 
@@ -372,6 +425,11 @@ static void handle_csi(input_t *input, const input_viewport_t *viewport)
     }
     if ((bits & 4) != 0) {
       modifiers |= kModifierControl;
+    }
+
+    if ((codepoint == 'z' || codepoint == 'Z') && (bits & 4) != 0 && input->captured) {
+      set_captured(input, false);
+      return;
     }
 
     short virtual_key = 0;
@@ -525,6 +583,10 @@ static void feed_byte(input_t *input, unsigned char byte, const input_viewport_t
       }
       if (byte == 0x1B) {
         input->state = PARSE_ESCAPE;
+        return;
+      }
+      if (byte == (unsigned char)kReleaseCaptureByte && input->captured) {
+        set_captured(input, false);
         return;
       }
       if (byte < 0x20 || byte == 0x7F) {

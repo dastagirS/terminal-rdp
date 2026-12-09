@@ -14,7 +14,15 @@ static const int kModifierShift = 0x01;
 static const int kModifierControl = 0x02;
 static const int kReferenceSize = 32767;
 
-typedef enum { EVENT_KEY, EVENT_POSITION, EVENT_BUTTON, EVENT_SCROLL, EVENT_TEXT } event_kind_t;
+typedef enum {
+  EVENT_KEY,
+  EVENT_POSITION,
+  EVENT_BUTTON,
+  EVENT_SCROLL,
+  EVENT_TEXT,
+  EVENT_RELATIVE,
+  EVENT_CAPTURE
+} event_kind_t;
 
 typedef struct {
   event_kind_t kind;
@@ -67,6 +75,22 @@ static void on_position(void *context, int x, int y, int width, int height)
   event->height = height;
 }
 
+static void on_relative(void *context, int delta_x, int delta_y)
+{
+  recorder_t *recorder = context;
+  record(recorder, EVENT_RELATIVE);
+  event_t *event = &recorder->events[recorder->count - 1];
+  event->x = delta_x;
+  event->y = delta_y;
+}
+
+static void on_capture(void *context, bool captured)
+{
+  recorder_t *recorder = context;
+  record(recorder, EVENT_CAPTURE);
+  recorder->events[recorder->count - 1].down = captured;
+}
+
 static void on_button(void *context, int button, bool down)
 {
   recorder_t *recorder = context;
@@ -110,7 +134,8 @@ static void feed(input_t *input, recorder_t *recorder, const char *bytes,
 
 int main(void)
 {
-  input_sink_t sink = {on_key, on_position, on_button, on_scroll, on_text, NULL};
+  input_sink_t sink = {on_key,    on_position, on_relative, on_capture,
+                       on_button, on_scroll,   on_text,     NULL};
   input_viewport_t viewport = {0};
   viewport.columns = 4;
   viewport.rows = 4;
@@ -120,6 +145,42 @@ int main(void)
   viewport.image_y = 0;
   viewport.image_width = 400;
   viewport.image_height = 400;
+
+  {
+    recorder_t recorder;
+    memset(&recorder, 0, sizeof recorder);
+    sink.context = &recorder;
+    input_t *input = input_create(sink, NULL, 0);
+
+    feed(input, &recorder, "\033[<0;3;3M", &viewport);
+    check(recorder.count == 1 && recorder.events[0].kind == EVENT_CAPTURE,
+          "a click inside the frame captures the mouse");
+    check(recorder.events[0].down, "the capture event says the mouse is captured");
+    check(input_mouse_captured(input), "the input reports a captured mouse");
+
+    feed(input, &recorder, "\033[<0;3;3m", &viewport);
+    check(recorder.count == 1, "the release that ends the capturing click is swallowed");
+
+    recorder.count = 0;
+    feed(input, &recorder, "\033[<35;4;3M", &viewport);
+    check(recorder.count == 1 && recorder.events[0].kind == EVENT_RELATIVE,
+          "motion while captured sends a relative move");
+    check(recorder.events[0].x > 0 && recorder.events[0].y == 0,
+          "the relative move follows the motion direction");
+
+    feed(input, &recorder, "\033[122;8u", &viewport);
+    check(!input_mouse_captured(input), "ctrl+alt+shift+z releases the mouse");
+    check(recorder.count == 2 && recorder.events[1].kind == EVENT_CAPTURE &&
+              !recorder.events[1].down,
+          "the release is announced");
+
+    recorder.count = 0;
+    feed(input, &recorder, "\033[<35;2;3M", &viewport);
+    check(recorder.count == 1 && recorder.events[0].kind == EVENT_POSITION,
+          "motion after the release sends an absolute position again");
+    input_destroy(input);
+    sink.context = NULL;
+  }
 
   {
     recorder_t recorder;
@@ -241,15 +302,22 @@ int main(void)
     char error[128];
     input_t *input = input_create(sink, error, sizeof(error));
 
-    feed(input, &recorder, "\033[<0;2;2M", &viewport);
-    check(recorder.count == 2, "mouse press yields a button and a position");
-    check(recorder.events[0].kind == EVENT_BUTTON && recorder.events[0].button == 1 &&
-              recorder.events[0].down,
-          "SGR 0 is the left button going down");
-    check(recorder.events[1].kind == EVENT_POSITION, "mouse press reports a position");
-    check(recorder.events[1].width == kReferenceSize, "position uses the reference plane");
-    check(recorder.events[1].x > 12000 && recorder.events[1].x < 12600,
+    feed(input, &recorder, "\033[<35;2;2M", &viewport);
+    check(recorder.count == 1, "mouse motion yields one position");
+    check(recorder.events[0].kind == EVENT_POSITION, "mouse motion reports a position");
+    check(recorder.events[0].width == kReferenceSize, "position uses the reference plane");
+    check(recorder.events[0].x > 12000 && recorder.events[0].x < 12600,
           "cell centre maps into the middle of the frame");
+
+    feed(input, &recorder, "\033[<0;2;2M", &viewport);
+    check(recorder.count == 2 && recorder.events[1].kind == EVENT_CAPTURE,
+          "the first click captures the mouse instead of clicking the host");
+
+    feed(input, &recorder, "\033[<0;2;2m", &viewport);
+    feed(input, &recorder, "\033[<0;2;2M", &viewport);
+    check(recorder.count == 3 && recorder.events[2].kind == EVENT_BUTTON &&
+              recorder.events[2].button == 1 && recorder.events[2].down,
+          "a click while captured reaches the host");
     input_destroy(input);
   }
 
@@ -260,7 +328,12 @@ int main(void)
     char error[128];
     input_t *input = input_create(sink, error, sizeof(error));
     feed(input, &recorder, "\033[<0;2;2M\033[<0;2;2m", &viewport);
-    check(recorder.count == 4, "press and release yield two events each");
+    check(recorder.count == 1 && recorder.events[0].kind == EVENT_CAPTURE,
+          "the capturing click reaches nobody but the capture");
+    feed(input, &recorder, "\033[<0;2;2M\033[<0;2;2m", &viewport);
+    check(recorder.count == 3, "press and release yield one event each");
+    check(recorder.events[1].kind == EVENT_BUTTON && recorder.events[1].down,
+          "SGR M presses the button");
     check(recorder.events[2].kind == EVENT_BUTTON && !recorder.events[2].down,
           "SGR m releases the button");
     input_destroy(input);
