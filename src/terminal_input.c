@@ -47,7 +47,7 @@ static const char kEscapeByte = 0x1D;
 
 enum { kSequenceCapacity = 64 };
 static const int kScrollStep = 120;
-static const int kReleaseCaptureByte = 0x1A;
+static const int kCaptureToggleByte = 0x1A;
 static const int kDiscontinuityCells = 6;
 enum { kMaxUtf8Bytes = 4 };
 
@@ -84,7 +84,6 @@ struct input {
   size_t utf8_expected;
   bool exit_requested;
   bool button_down[3];
-  bool swallow_release[3];
   bool captured;
   bool have_last;
   int last_x;
@@ -313,18 +312,7 @@ static void handle_mouse(input_t *input, int buttons, int column, int row, bool 
     }
   } else if (!motion && button_index < 3) {
     bool down = !release;
-    if (input->swallow_release[button_index]) {
-      if (!down) {
-        input->swallow_release[button_index] = false;
-        input->button_down[button_index] = false;
-      }
-      return;
-    }
-    if (down && inside && !input->captured) {
-      input->swallow_release[button_index] = true;
-      input->button_down[button_index] = true;
-      set_captured(input, true);
-    } else if (input->button_down[button_index] != down) {
+    if (input->button_down[button_index] != down) {
       input->button_down[button_index] = down;
       if (input->sink.button != NULL) {
         input->sink.button(input->sink.context, button_index + 1, down);
@@ -442,8 +430,8 @@ static void handle_csi(input_t *input, const input_viewport_t *viewport)
       modifiers |= kModifierControl;
     }
 
-    if ((codepoint == 'z' || codepoint == 'Z') && (bits & 4) != 0 && input->captured) {
-      set_captured(input, false);
+    if ((codepoint == 'z' || codepoint == 'Z') && (bits & 4) != 0) {
+      set_captured(input, !input->captured);
       return;
     }
 
@@ -600,8 +588,8 @@ static void feed_byte(input_t *input, unsigned char byte, const input_viewport_t
         input->state = PARSE_ESCAPE;
         return;
       }
-      if (byte == (unsigned char)kReleaseCaptureByte && input->captured) {
-        set_captured(input, false);
+      if (byte == (unsigned char)kCaptureToggleByte) {
+        set_captured(input, !input->captured);
         return;
       }
       if (byte < 0x20 || byte == 0x7F) {

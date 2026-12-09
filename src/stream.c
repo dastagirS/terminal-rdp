@@ -379,9 +379,9 @@ static void on_input_capture(void *context, bool captured)
 {
   (void)context;
   if (captured) {
-    log_info("input: mouse captured, Ctrl+Alt+Shift+Z releases it");
+    log_info("input: mouse captured, Ctrl+Z returns to absolute");
   } else {
-    log_info("input: mouse released");
+    log_info("input: mouse released, Ctrl+Z captures it again");
   }
 }
 
