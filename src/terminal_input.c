@@ -48,6 +48,7 @@ static const char kEscapeByte = 0x1D;
 enum { kSequenceCapacity = 64 };
 static const int kScrollStep = 120;
 static const int kReleaseCaptureByte = 0x1A;
+static const int kDiscontinuityCells = 6;
 enum { kMaxUtf8Bytes = 4 };
 
 static const long kKittyEscape = 57344;
@@ -259,6 +260,32 @@ static void set_captured(input_t *input, bool captured)
   }
 }
 
+static void send_absolute(input_t *input, double pane_x, double pane_y,
+                          const input_viewport_t *viewport)
+{
+  if (input->sink.position == NULL) {
+    return;
+  }
+
+  double relative_x = (pane_x - (double)viewport->image_x) / (double)viewport->image_width;
+  double relative_y = (pane_y - (double)viewport->image_y) / (double)viewport->image_height;
+  int x = (int)(relative_x * (double)kReferenceSize);
+  int y = (int)(relative_y * (double)kReferenceSize);
+  if (x < 0) {
+    x = 0;
+  }
+  if (y < 0) {
+    y = 0;
+  }
+  if (x > kReferenceSize) {
+    x = kReferenceSize;
+  }
+  if (y > kReferenceSize) {
+    y = kReferenceSize;
+  }
+  input->sink.position(input->sink.context, x, y, kReferenceSize, kReferenceSize);
+}
+
 static void handle_mouse(input_t *input, int buttons, int column, int row, bool release,
                          const input_viewport_t *viewport)
 {
@@ -311,7 +338,13 @@ static void handle_mouse(input_t *input, int buttons, int column, int row, bool 
   }
 
   if (input->captured) {
-    if (input->have_last && input->sink.relative != NULL) {
+    int reach_x = viewport->pane_width / viewport->columns * kDiscontinuityCells;
+    int reach_y = viewport->pane_height / viewport->rows * kDiscontinuityCells;
+    bool jumped = !input->have_last || abs((int)pane_x - input->last_x) > reach_x ||
+                  abs((int)pane_y - input->last_y) > reach_y;
+    if (jumped) {
+      send_absolute(input, pane_x, pane_y, viewport);
+    } else if (input->sink.relative != NULL) {
       int delta_x = (int)((pane_x - (double)input->last_x) * (double)kReferenceSize /
                           (double)viewport->image_width);
       int delta_y = (int)((pane_y - (double)input->last_y) * (double)kReferenceSize /
@@ -326,27 +359,7 @@ static void handle_mouse(input_t *input, int buttons, int column, int row, bool 
     return;
   }
 
-  if (input->sink.position == NULL) {
-    return;
-  }
-
-  double relative_x = (pane_x - (double)viewport->image_x) / (double)viewport->image_width;
-  double relative_y = (pane_y - (double)viewport->image_y) / (double)viewport->image_height;
-  int x = (int)(relative_x * (double)kReferenceSize);
-  int y = (int)(relative_y * (double)kReferenceSize);
-  if (x < 0) {
-    x = 0;
-  }
-  if (y < 0) {
-    y = 0;
-  }
-  if (x > kReferenceSize) {
-    x = kReferenceSize;
-  }
-  if (y > kReferenceSize) {
-    y = kReferenceSize;
-  }
-  input->sink.position(input->sink.context, x, y, kReferenceSize, kReferenceSize);
+  send_absolute(input, pane_x, pane_y, viewport);
 }
 
 static short tilde_key(int number)
