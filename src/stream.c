@@ -371,6 +371,7 @@ static void on_input_position(void *context, int x, int y, int reference_width, 
 static void on_input_relative(void *context, int delta_x, int delta_y)
 {
   (void)context;
+  log_debug("input: relative %d,%d", delta_x, delta_y);
   LiSendMouseMoveEvent((short)delta_x, (short)delta_y);
 }
 

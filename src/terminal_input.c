@@ -277,6 +277,8 @@ static void handle_mouse(input_t *input, int buttons, int column, int row, bool 
   bool wheel = (buttons & 0x40) != 0;
   bool motion = (buttons & 0x20) != 0;
   int button_index = buttons & 0x03;
+  log_debug("mouse: buttons %d at %d,%d release %d inside %d captured %d", buttons, column, row,
+            release, inside, input->captured);
 
   if (wheel) {
     if (inside && !release && input->sink.scroll != NULL) {

@@ -203,6 +203,8 @@ static bool send_pointer_move(input_inject_t *inject, int delta_x, int delta_y, 
   if (inject->virtual_y > kAbsoluteMaximum) {
     inject->virtual_y = kAbsoluteMaximum;
   }
+  log_debug("input: pointer at %d,%d of %d", inject->virtual_x, inject->virtual_y,
+            kAbsoluteMaximum);
   return write_absolute(inject, error, error_size);
 }
 
