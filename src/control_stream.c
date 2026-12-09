@@ -16,6 +16,8 @@ struct control_stream {
   ENetHost *host;
   unsigned short port;
   uint64_t packets_received;
+  control_stream_input_fn on_input;
+  void *context;
 };
 
 static bool g_initialized;
@@ -45,6 +47,9 @@ control_stream_t *control_stream_create(const control_stream_config_t *config, c
   memset(&any, 0, sizeof(any));
   any.sin_family = AF_INET;
   any.sin_addr.s_addr = htonl(INADDR_ANY);
+
+  stream->on_input = config->on_input;
+  stream->context = config->context;
 
   ENetAddress address;
   memset(&address, 0, sizeof(address));
@@ -88,7 +93,9 @@ int control_stream_service(control_stream_t *stream, int timeout_ms)
         break;
       case ENET_EVENT_TYPE_RECEIVE:
         stream->packets_received++;
-
+        if (stream->on_input != NULL && event.packet->dataLength > 0) {
+          stream->on_input(stream->context, event.packet->data, event.packet->dataLength);
+        }
         enet_packet_destroy(event.packet);
         break;
       case ENET_EVENT_TYPE_DISCONNECT:

@@ -14,6 +14,9 @@
 #include "update.h"
 #include "log.h"
 #include "control_stream.h"
+#include "control_crypto.h"
+#include "input_event.h"
+#include "input_inject.h"
 #include "rtsp_server.h"
 #include "server_core.h"
 #include "server_identity.h"
@@ -42,6 +45,14 @@ static const unsigned short kServeControlPort = 47999;
 static volatile sig_atomic_t g_serve_interrupted;
 static bool g_serve_plain_http;
 static bool g_serve_capture;
+static input_inject_t *g_serve_inject;
+
+enum { kControlInputMessage = 0x0206 };
+
+typedef struct {
+  input_inject_t *inject;
+  const server_t *server;
+} serve_input_t;
 static const char *g_serve_encoder;
 static bool g_control_peer_seen;
 
@@ -584,6 +595,68 @@ static int command_update(void)
   return 0;
 }
 
+static void serve_on_input(void *context, const uint8_t *packet, size_t size)
+{
+  serve_input_t *state = context;
+  if (state == NULL || state->inject == NULL) {
+    return;
+  }
+  input_inject_t *inject = state->inject;
+
+  uint8_t plain[256];
+  const uint8_t *payload = packet;
+  size_t payload_size = size;
+  if (size >= 8 && packet[0] == 0x01 && packet[1] == 0x00) {
+    size_t decrypted = control_crypto_decrypt(state->server->rikey, packet, size, plain,
+                                              sizeof(plain));
+    if (decrypted == 0) {
+      log_debug("input: %zu byte control message would not decrypt", size);
+      return;
+    }
+    payload = plain;
+    payload_size = decrypted;
+  }
+
+  if (payload_size < 4) {
+    return;
+  }
+  unsigned int message_type = (unsigned int)payload[0] | ((unsigned int)payload[1] << 8);
+  payload += 4;
+  payload_size -= 4;
+  if (message_type != kControlInputMessage) {
+    log_debug("input: ignoring control message type 0x%04x", message_type);
+    return;
+  }
+
+  size_t offset = 0;
+  while (offset < payload_size) {
+    input_event_t event;
+    size_t consumed = input_event_parse_next(payload + offset, payload_size - offset, &event);
+    if (consumed == 0) {
+      char hex[3 * 24 + 1];
+      size_t shown = payload_size - offset < 24 ? payload_size - offset : 24;
+      for (size_t index = 0; index < shown; index++) {
+        snprintf(hex + index * 3, 4, "%02x ", payload[offset + index]);
+      }
+      hex[shown * 3] = '\0';
+      log_debug("input: %zu bytes at offset %zu are not an input packet: %s",
+                payload_size - offset, offset, hex);
+      return;
+    }
+    offset += consumed;
+    if (event.kind == kInputEventNone) {
+      continue;
+    }
+    log_debug("input: kind %d code %d down %d at %d,%d", (int)event.kind, event.code,
+              event.down ? 1 : 0, event.x, event.y);
+    char error[MAIN_ERROR_SIZE];
+    error[0] = '\0';
+    if (!input_inject_send(inject, &event, error, sizeof(error))) {
+      log_warn("input: %s", error);
+    }
+  }
+}
+
 static int command_serve(char *error, size_t error_size)
 {
   server_identity_t identity;
@@ -647,6 +720,18 @@ static int command_serve(char *error, size_t error_size)
       transport_destroy(plain);
       return fail(probe_error);
     }
+    int screen_width = 0;
+    int screen_height = 0;
+    capture_frame_t probe_frame;
+    memset(&probe_frame, 0, sizeof(probe_frame));
+    char frame_error[MAIN_ERROR_SIZE];
+    frame_error[0] = '\0';
+    if (capture_next(probe, &probe_frame, frame_error, sizeof(frame_error))) {
+      screen_width = probe_frame.width;
+      screen_height = probe_frame.height;
+    } else {
+      log_warn("capture: %s", frame_error);
+    }
     capture_close(probe);
 
     encoder_config_t probe_encoder;
@@ -666,6 +751,14 @@ static int command_serve(char *error, size_t error_size)
     }
     log_info("capture: %s ready, encoding with %s", capture_name(probe), encoder_name(probe_enc));
     encoder_destroy(probe_enc);
+
+    char inject_error[MAIN_ERROR_SIZE];
+    inject_error[0] = '\0';
+    g_serve_inject = input_inject_open(screen_width, screen_height, inject_error,
+                                       sizeof(inject_error));
+    if (g_serve_inject == NULL) {
+      log_warn("input: %s", inject_error);
+    }
   }
 
   rtsp_server_config_t rtsp_config;
@@ -690,6 +783,11 @@ static int command_serve(char *error, size_t error_size)
   control_stream_config_t control_config;
   memset(&control_config, 0, sizeof(control_config));
   control_config.port = kServeControlPort;
+  serve_input_t input_state;
+  input_state.inject = g_serve_inject;
+  input_state.server = &server;
+  control_config.on_input = serve_on_input;
+  control_config.context = &input_state;
   control_stream_t *control = control_stream_create(&control_config, error, error_size);
   if (control == NULL) {
     rtsp_server_destroy(rtsp);
@@ -770,6 +868,8 @@ static int command_serve(char *error, size_t error_size)
   transport_destroy(secure);
   transport_destroy(plain);
   control_stream_destroy(control);
+  input_inject_close(g_serve_inject);
+  g_serve_inject = NULL;
   log_info("serve stopped after %llu launches, %llu cancels, %llu rejected, %llu sessions",
            server.launches, server.cancels, server.rejected, (unsigned long long)sessions);
   return 0;

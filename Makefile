@@ -32,7 +32,7 @@ VENDOR_CFLAGS := -std=gnu11 -O2 -w $(VENDOR_PLATFORM_DEFINES) $(VENDOR_DEFINES) 
 SERVE_SOURCES := src/main.c src/log.c src/memory.c src/version.c src/server_core.c \
                  src/server_identity.c src/http_server.c src/transport.c src/transport_plain.c \
                  src/transport_openssl.c src/paths.c src/rtsp.c src/rtsp_server.c src/video_packet.c \
-                 src/encoder.c src/scale.c src/progress.c src/update.c src/update_http.c src/video_sender.c src/test_pattern.c src/control_stream.c
+                 src/encoder.c src/scale.c src/progress.c src/update.c src/update_http.c src/input_event.c src/video_sender.c src/test_pattern.c src/control_stream.c src/control_crypto.c
 CLIENT_SOURCES := src/http.c src/moonlight_import.c src/sunshine.c src/platform_crypto_apple.c \
                   src/stream.c src/decoder.c src/presenter.c src/terminal_input.c
 
@@ -47,14 +47,14 @@ $(WAYLAND_PROTOCOL_DIR)/wlr-screencopy-protocol.c: vendor/wayland/wlr-screencopy
 	wayland-scanner private-code $< $@
 
 ifeq ($(PLATFORM),Linux)
-OUR_SOURCES := $(SERVE_SOURCES) src/encoder_nvenc.c src/capture_wayland.c $(WAYLAND_PROTOCOL_SOURCES)
+OUR_SOURCES := $(SERVE_SOURCES) src/encoder_nvenc.c src/capture_wayland.c src/input_inject_uinput.c $(WAYLAND_PROTOCOL_SOURCES)
 OUR_CFLAGS += -DTERMINAL_RDP_SERVE_ONLY -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
 OUR_INCLUDES += -I$(WAYLAND_PROTOCOL_DIR)
 LIBS := -lssl -lcrypto -ldl -lwayland-client
 UPDATE_TEST_LIBS := -lcrypto -ldl
 TEST_LIBS := -lcurl
 else
-OUR_SOURCES := $(SERVE_SOURCES) $(CLIENT_SOURCES) src/capture_none.c
+OUR_SOURCES := $(SERVE_SOURCES) $(CLIENT_SOURCES) src/capture_none.c src/input_inject_none.c
 OUR_CFLAGS += -D_DARWIN_C_SOURCE
 LIBS := -lcurl -lz -framework CoreFoundation -framework Security -framework VideoToolbox \
         -framework CoreMedia -framework CoreVideo -framework Accelerate
@@ -108,7 +108,7 @@ DECODER_LIBS := -framework VideoToolbox -framework CoreMedia -framework CoreVide
 
 ifeq ($(PLATFORM),Linux)
 test: tests/server_core tests/http_server tests/encoder tests/scale tests/update tests/video_packet \
-      tests/video_sender
+      tests/video_sender tests/input_event
 	./tests/server_core
 	./tests/http_server
 	./tests/encoder
@@ -116,9 +116,10 @@ test: tests/server_core tests/http_server tests/encoder tests/scale tests/update
 	./tests/update
 	./tests/video_packet
 	./tests/video_sender
+	./tests/input_event
 else
 test: tests/crypto_vectors tests/decode_roundtrip tests/terminal_input_keys tests/server_core \
-      tests/http_server tests/encoder tests/scale tests/update tests/video_packet tests/video_sender
+      tests/http_server tests/encoder tests/scale tests/update tests/video_packet tests/video_sender tests/input_event
 	./tests/crypto_vectors
 	./tests/decode_roundtrip
 	./tests/terminal_input_keys
@@ -129,6 +130,7 @@ test: tests/crypto_vectors tests/decode_roundtrip tests/terminal_input_keys test
 	./tests/update
 	./tests/video_packet
 	./tests/video_sender
+	./tests/input_event
 endif
 
 tests/crypto_vectors: tests/crypto_vectors.c src/platform_crypto_apple.c
@@ -163,13 +165,16 @@ tests/update: tests/update.c src/update.c src/update_http.c src/progress.c src/v
 tests/video_sender: tests/video_sender.c src/video_sender.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^) -lpthread
 
+tests/input_event: tests/input_event.c src/input_event.c
+	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^)
+
 tests/video_packet: tests/video_packet.c src/video_packet.c
 	$(CC) $(OUR_CFLAGS) $(OUR_INCLUDES) -Isrc -o $@ $(filter %.c,$^)
 
 clean:
 	rm -rf build terminal-rdp tests/crypto_vectors tests/decode_roundtrip tests/terminal_input_keys \
 	       tests/server_core tests/http_server tests/encoder tests/scale tests/update \
-	       tests/video_packet tests/video_sender
+	       tests/video_packet tests/video_sender tests/input_event
 
 .PHONY: clean test
 

@@ -245,13 +245,14 @@ static void handle_mouse(input_t *input, int buttons, int column, int row, bool 
   }
 
   bool wheel = (buttons & 0x40) != 0;
+  bool motion = (buttons & 0x20) != 0;
   int button_index = buttons & 0x03;
 
   if (wheel) {
     if (!release && input->sink.scroll != NULL) {
       input->sink.scroll(input->sink.context, button_index == 0 ? kScrollStep : -kScrollStep);
     }
-  } else if (button_index < 3) {
+  } else if (!motion && button_index < 3) {
     bool down = !release;
     if (input->button_down[button_index] != down) {
       input->button_down[button_index] = down;

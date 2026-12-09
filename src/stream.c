@@ -356,6 +356,7 @@ static bool choose_pane_size(stream_request_t *request, int *pane_width, int *pa
 static void on_input_key(void *context, int virtual_key, bool down, unsigned char modifiers)
 {
   (void)context;
+  log_debug("input: key %d %s modifiers %u", virtual_key, down ? "down" : "up", modifiers);
   LiSendKeyboardEvent((short)virtual_key, down ? KEY_ACTION_DOWN : KEY_ACTION_UP,
                       (char)modifiers);
 }
@@ -363,12 +364,14 @@ static void on_input_key(void *context, int virtual_key, bool down, unsigned cha
 static void on_input_position(void *context, int x, int y, int reference_width, int reference_height)
 {
   (void)context;
+  log_debug("input: pointer %d,%d of %dx%d", x, y, reference_width, reference_height);
   LiSendMousePositionEvent((short)x, (short)y, (short)reference_width, (short)reference_height);
 }
 
 static void on_input_button(void *context, int button, bool down)
 {
   (void)context;
+  log_debug("input: button %d %s", button, down ? "down" : "up");
   LiSendMouseButtonEvent(down ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE, button);
 }
 
